@@ -113,6 +113,20 @@ class Bridge:
             raise BridgeError("Launcher invocation not confirmed: " + result[:500])
         return result
 
+    def lifecycle(self, serial, package, scenario):
+        if not serial_name(serial).startswith("emulator-"):
+            raise BridgeError("Lifecycle interruption requires dedicated emulator")
+        package_name(package)
+        if self.foreground(serial)!=package:
+            raise BridgeError("Target foreground not confirmed before interruption")
+        if scenario=="background_resume":
+            self.device(serial,["shell","input","keyevent","KEYCODE_HOME"])
+        elif scenario=="process_restart":
+            self.device(serial,["shell","am","force-stop",package])
+        else:
+            raise ValueError("Unsupported lifecycle interruption")
+        self.launch(serial,package)
+
     def screenshot(self, serial):
         data = self.device(serial, ["exec-out", "screencap", "-p"], binary=True)
         if not data.startswith(PNG) or len(data) < 32:

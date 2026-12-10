@@ -36,6 +36,7 @@ def replay(store, bridge, source, serial, apk, authorized, cancel=None, notify=l
         raise ValueError("Replay is restricted to an explicitly authorized disposable emulator")
     report=store.report(source);run=report["run"];spec=run["spec"]
     package_name(run["package"])
+    if spec.get("scenario","baseline")!="baseline":raise ValueError("Replay currently supports baseline traces only")
     digest=spec.get("apk_sha256")
     if not digest:raise ValueError("Source run has no verified APK digest")
     with Path(apk).open("rb") as stream:

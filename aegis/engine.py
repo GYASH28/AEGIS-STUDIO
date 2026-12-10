@@ -23,6 +23,7 @@ class RunSpec:
     authorized: bool = False
     expected_text: str | None = None
     diagnostics: bool = False
+    scenario: str = "baseline"
 
     def validate(self):
         serial_name(self.serial)
@@ -33,7 +34,11 @@ class RunSpec:
             raise ValueError("Expected text must contain 1–256 characters")
         if not self.authorized:
             raise ValueError("Explicit authorization for a dedicated test device is required")
-        if self.steps and not self.serial.startswith("emulator-"):
+        if self.scenario not in ("baseline","background_resume","process_restart"):
+            raise ValueError("Unknown lifecycle scenario")
+        if self.scenario!="baseline" and self.steps<1:
+            raise ValueError("Lifecycle scenarios require at least one tap")
+        if (self.steps or self.scenario!="baseline") and not self.serial.startswith("emulator-"):
             raise ValueError("Automated taps are limited to dedicated emulators in this release")
 
 def fingerprint(nodes, package):
@@ -41,6 +46,23 @@ def fingerprint(nodes, package):
     signature = [(n.get("class",""),n.get("resource-id",""),n.get("bounds",""),
                   n.get("checked",""),n.get("selected","")) for n in nodes if n.get("package")==package]
     return hashlib.sha256(json.dumps(signature).encode()).hexdigest()[:16]
+
+def record_crash(bridge,spec,store,event,since):
+    logs=bridge.crash_buffer(spec.serial,since)
+    matching=[block for block in re.split(r"FATAL EXCEPTION",logs)[1:]
+              if re.search(r"Process:\s*"+re.escape(spec.package)+r"(?:\:[\w.]+)?,\s*PID:",block)]
+    payload={"kind":"crash_buffer","target_fatal_exception":bool(matching),
+             "scope":"Best effort; ANRs and native crashes not certified"}
+    if matching:
+        # Only a bounded excerpt beginning at the matching process line.
+        lines=[]
+        for block in matching[:10]:
+            for line in block.splitlines()[:50]:
+                if "AndroidRuntime" in line or line.startswith(("Process:","java.","Caused by:","\tat ")):
+                    lines.append(line[:500])
+        payload["raw"]=store.put("\n".join(lines).encode("utf-8"))
+    event("diagnostic",payload)
+    return bool(matching)
 
 def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=inspect_apk, *, replay_actions=None, source_run=None, expected_device=None, expected_apk_digest=None):
     spec.validate()
@@ -52,6 +74,8 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
             raise ValueError("Replay requires a matching APK and action budget")
         metadata["replay_source"]=source_run
     staged=None
+    since=None
+    crash_checked=False
     if spec.apk:
         path = Path(spec.apk).resolve()
         if inspector(path) != spec.package:
@@ -176,14 +200,15 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
             event("action",{"type":"tap","x":chosen[0],"y":chosen[1],"resource":chosen[2],
                             "label":chosen[3] or chosen[4],"source_state":state})
             bridge.tap(spec.serial,*chosen[:2])
+            if i==0 and spec.scenario!="baseline":
+                check()
+                if cancel.wait(.5):check()
+                event("action",{"type":"lifecycle","scenario":spec.scenario,"after_step":i})
+                bridge.lifecycle(spec.serial,spec.package,spec.scenario)
         check()
         if spec.diagnostics:collect(bridge,spec.serial,spec.package,store,event)
-        logs = bridge.crash_buffer(spec.serial,since)
-        # Require process identity and a fatal exception in the same crash entry.
-        crash = any(re.search(r"Process:\s*"+re.escape(spec.package)+r"(?:\:[\w.]+)?,\s*PID:", block)
-                    for block in re.split(r"FATAL EXCEPTION",logs)[1:])
-        event("diagnostic",{"kind":"crash_buffer","target_fatal_exception":crash,
-                            "scope":"Best effort; ANRs and native crashes not certified"})
+        crash = record_crash(bridge,spec,store,event,since)
+        crash_checked=True
         assertion_failed=False
         if spec.expected_text is not None:
             # If the budget was not completed, the final-step contract was not exercised.
@@ -211,7 +236,13 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
         state,reason="cancelled",str(exc)
     except Exception as exc:
         state,reason="inconclusive",str(exc)[:1000]
-        # A lost foreground may be a crash; preserve uncertainty rather than pass.
+        if since and not crash_checked:
+            try:
+                if record_crash(bridge,spec,store,event,since):
+                    event("finding",{"severity":"critical","type":"target_java_crash","detail":"Target fatal exception observed after interruption"})
+                    state,reason="failed","Target crash observed"
+            except Exception:
+                pass  # Unknown remains inconclusive.
     finally:
         if staged is not None:staged.cleanup()
     store.finish(run,state,reason)

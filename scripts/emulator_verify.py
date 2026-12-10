@@ -40,3 +40,14 @@ Path("build/android-evidence/replay.json").write_text(json.dumps(r,indent=2))
 assert r["run"]["state"]=="observed",r
 assert any(e["kind"]=="replay_match" for e in r["events"])
 assert any(e["kind"]=="verdict" and e["payload"]["outcome"]=="pass" for e in r["events"])
+
+# The fixture is disposable. Each branch begins with a fresh installation.
+branches=[]
+for scenario,expected in [("background_resume","AEGIS fixture: 1"),("process_restart","AEGIS fixture: 0")]:
+    bridge.device(serial,["uninstall",pkg],timeout=60)
+    rid=execute(RunSpec(serial,pkg,apk,1,42,True,expected,True,scenario),store,bridge)
+    branch=store.report(rid);branches.append(branch)
+    assert branch["run"]["state"]=="observed",branch
+    assert any(e["kind"]=="action" and e["payload"].get("scenario")==scenario for e in branch["events"])
+    assert any(e["kind"]=="verdict" and e["payload"]["outcome"]=="pass" for e in branch["events"])
+Path("build/android-evidence/lifecycle-branches.json").write_text(json.dumps(branches,indent=2))

@@ -15,7 +15,7 @@ def evidence_refs(events):
         p=e["payload"]
         if e["kind"]=="observation":
             yield p["screenshot"];yield p["hierarchy"]
-        if e["kind"] in ("measurement","finding","verdict","heuristic"):
+        if e["kind"] in ("measurement","finding","verdict","heuristic","diagnostic"):
             for k in ("raw","evidence"):
                 if k in p:yield p[k]
 

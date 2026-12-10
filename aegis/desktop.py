@@ -16,6 +16,7 @@ from .store import Store
 from .bundle import export_bundle
 from .investigation import reproduction_plan, inspect_git
 from .visual import compare_png
+from .replay import replay
 
 STYLE = """
 QWidget { background: #0c1020; color: #e8eafa; font-family: 'Segoe UI'; font-size: 13px; }
@@ -307,6 +308,7 @@ class Studio(QMainWindow):
         grid=QGridLayout();grid.addWidget(label("Action budget (0 = smoke only)"),0,0);grid.addWidget(self.steps,0,1);grid.addWidget(label("Deterministic seed"),1,0);grid.addWidget(self.seed,1,1);pl.addLayout(grid)
         self.expected=QLineEdit();self.expected.setMaxLength(256);self.expected.setPlaceholderText("Optional exact text after final requested step")
         pl.addWidget(label("Explicit functional assertion"));pl.addWidget(self.expected)
+        self.scenario=QComboBox();self.scenario.addItems(["baseline","background_resume","process_restart"]);pl.addWidget(label("Lifecycle scenario"));pl.addWidget(self.scenario)
         self.diagnostics=QCheckBox("Collect frame history, memory and accessibility screening");self.diagnostics.setChecked(True);pl.addWidget(self.diagnostics)
         self.consent=QCheckBox("I authorize testing on a dedicated test device with synthetic data.")
         pl.addWidget(self.consent)
@@ -407,8 +409,27 @@ class Studio(QMainWindow):
         l=self.page("Reproduction Studio","Inspect and export the observed action sequence")
         p,pl=panel("Manual replay plan")
         self.reproduction_text=QPlainTextEdit();self.reproduction_text.setReadOnly(True);pl.addWidget(self.reproduction_text,1)
-        pl.addWidget(label("No automatic replay: reset the fixture, verify APK identity and match the target state before each action.","muted"))
+        pl.addWidget(label("Guarded replay requires a matching APK, a fresh dedicated emulator, and an unchanged device build. It stops on divergence.","muted"))
+        pl.addWidget(button("Replay on configured test emulator",self.start_replay,True))
         pl.addWidget(button("Export reproduction plan",self.export_reproduction,True));l.addWidget(p,1)
+
+    def start_replay(self):
+        if not self.selected_run:
+            QMessageBox.information(self,"No source run","Choose a completed source run first.");return
+        if self.worker and self.worker.isRunning():return
+        serial=self.device_select.currentData()
+        if not serial or not serial.startswith("emulator-"):
+            QMessageBox.warning(self,"Configure emulator","Discover a disposable emulator in Run Builder first.");return
+        path,_=QFileDialog.getOpenFileName(self,"Choose exact source APK","","Android APK (*.apk)")
+        if not path:return
+        if QMessageBox.question(self,"Authorize guarded replay","Confirm this is a dedicated disposable emulator, the package is absent and synthetic data is used. Proceed?")!=QMessageBox.StandardButton.Yes:return
+        source=self.selected_run
+        self.live_log.clear();self.live_status.setText("Replaying");self.cancel_btn.setEnabled(True)
+        self.go("Live Laboratory")
+        def done(run):
+            self.selected_run=run;self.refresh();self.load_selected()
+            self.live_status.setText(self.store.report(run)["run"]["state"].upper())
+        self.task(lambda cancel,emit:replay(self.store,self.bridge,source,serial,path,True,cancel,emit),done)
 
     def export_reproduction(self):
         if not self.selected_run:return
@@ -561,7 +582,7 @@ class Studio(QMainWindow):
 
     def start(self):
         spec=RunSpec(self.device_select.currentData() or "",self.package.text().strip(),
-                     self.apk.text() or None,self.steps.value(),self.seed.value(),self.consent.isChecked(),self.expected.text() or None,self.diagnostics.isChecked())
+                     self.apk.text() or None,self.steps.value(),self.seed.value(),self.consent.isChecked(),self.expected.text() or None,self.diagnostics.isChecked(),self.scenario.currentText())
         try:spec.validate()
         except ValueError as exc:QMessageBox.warning(self,"Check campaign",str(exc));return
         self.live_log.clear();self.live_shot.clear();self.live_shot.setText("Waiting for first observation")

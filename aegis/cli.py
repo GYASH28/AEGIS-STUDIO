@@ -7,6 +7,7 @@ from .engine import RunSpec, execute
 from .store import Store
 from .bundle import export_bundle
 from .replay import replay
+from .matrix import campaign
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="aegis")
@@ -25,6 +26,11 @@ def main(argv=None):
     p.add_argument("--seed",type=int,default=42)
     p.add_argument("--expected-text",help="Exact target text required in final requested observation")
     p.add_argument("--diagnostics",action="store_true",help="Collect HWUI frame history, memory and accessibility screening")
+    p.add_argument("--scenario",choices=["baseline","background_resume","process_restart"],default="baseline")
+    p.add_argument("--authorized-test-device",action="store_true",required=True)
+    p = commands.add_parser("matrix")
+    p.add_argument("--apk",required=True)
+    p.add_argument("--branches",required=True,help="JSON branch file with independent emulator serials")
     p.add_argument("--authorized-test-device",action="store_true",required=True)
     p = commands.add_parser("replay")
     p.add_argument("source")
@@ -52,8 +58,12 @@ def main(argv=None):
             result=store.runs()
         elif args.command=="run":
             run=execute(RunSpec(args.serial,args.package,args.apk,args.steps,args.seed,
-                                args.authorized_test_device,args.expected_text,args.diagnostics),store,Bridge())
+                                args.authorized_test_device,args.expected_text,args.diagnostics,args.scenario),store,Bridge())
             result=store.report(run)
+        elif args.command=="matrix":
+            branchfile=Path(args.branches)
+            if branchfile.stat().st_size>65536:raise ValueError("Branch manifest too large")
+            result=campaign(store,Bridge(),args.apk,json.loads(branchfile.read_text()),args.authorized_test_device)
         elif args.command=="replay":
             run=replay(store,Bridge(),args.source,args.serial,args.apk,args.authorized_test_device)
             result=store.report(run)
@@ -67,6 +77,7 @@ def main(argv=None):
         print(json.dumps(result,indent=2))
         if args.command in ("run","replay") and result["run"]["state"]!="observed":
             return 2
+        if args.command=="matrix" and any(b["status"]!="observed" for b in result["branches"]):return 2
         return 0
     except Exception as exc:
         print(json.dumps({"error":str(exc)}))
