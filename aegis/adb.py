@@ -145,7 +145,9 @@ class Bridge:
         return None
 
     def crash_buffer(self, serial, since):
-        return self.device(serial, ["logcat", "-b", "crash", "-d", "-t", since,
+        if not re.fullmatch(r"\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.000", since):
+            raise ValueError("Invalid logcat timestamp")
+        return self.device(serial, ["shell", "logcat", "-b", "crash", "-d", "-T", "'" + since + "'",
                                     "-v", "threadtime"], timeout=30)
 
 def inspect_apk(path):

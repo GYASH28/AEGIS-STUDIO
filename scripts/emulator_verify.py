@@ -1,0 +1,28 @@
+"""Real-device lane: no mocks. Run only on a disposable dedicated emulator."""
+import json
+import os
+from pathlib import Path
+from aegis.adb import Bridge, inspect_apk
+from aegis.engine import RunSpec, execute
+from aegis.store import Store
+
+bridge=Bridge()
+serial=os.environ.get("ANDROID_SERIAL") or next(d.serial for d in bridge.devices() if d.state=="device" and d.serial.startswith("emulator-"))
+if not serial.startswith("emulator-"):
+    raise RuntimeError("CI requires a disposable emulator")
+store=Store("build/android-evidence")
+apk="build/fixture/fixture.apk"
+pkg=inspect_apk(apk)
+assert pkg=="com.aegis.fixture",pkg
+run=execute(RunSpec(serial,pkg,apk,1,42,True),store,bridge)
+report=store.report(run)
+Path("build/android-evidence/report.json").write_text(json.dumps(report,indent=2))
+print(json.dumps(report,indent=2))
+assert report["run"]["state"]=="observed",report
+assert report["evidence_integrity"]
+observed=[e for e in report["events"] if e["kind"]=="observation"]
+assert len(observed)==2,observed
+from aegis.adb import parse_nodes
+texts=[n.get("text") for n in parse_nodes(store.get(observed[-1]["payload"]["hierarchy"]))]
+assert "AEGIS fixture: 1" in texts,texts
+assert report["release_gate"]=="not_certified"
