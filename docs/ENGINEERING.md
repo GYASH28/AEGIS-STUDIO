@@ -52,3 +52,6 @@ Patch applicability and binary verification are separate. The trusted local repo
 
 ### External tooling
 Perfetto capture uses the Android SDK bridge and the built-in Perfetto CLI (https://perfetto.dev/docs/reference/perfetto-cli); raw bytes are stored as evidence and can be opened in an external trace viewer. It is not an interpreted FrameTimeline or Macrobenchmark suite. JUnit imports preserve per-case outcomes and source digest but are separate, untrusted external evidence; no release promotion based on imported counts alone.
+
+### Sequential checkpoint branching
+Uses the documented Android emulator console (https://developer.android.com/studio/run/emulator-console) and AVD snapshots (https://developer.android.com/studio/run/emulator-snapshots). Holds the same host lock across snapshot operations and branch runs. Journals progress via atomic replace, requires an initially absent target, verifies restored API/fingerprint and absence before each branch, and stops on any restore error. Same-AVD guest restoration is not distributed snapshot isolation, network isolation, or external-service rollback. A separate CI job exercises actual snapshots; support depends on emulator version and graphics configuration.

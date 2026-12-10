@@ -14,6 +14,7 @@ from .ownership import device_lock
 from .repair import verify_candidate,check_patch
 from .flows import load_flow
 from .external import capture_perfetto,export_trace,import_junit
+from .snapshots import snapshot_campaign
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="aegis")
@@ -50,6 +51,11 @@ def main(argv=None):
     p.add_argument("--strategy",choices=["novelty","seeded","local_model"],default="novelty")
     p.add_argument("--local-model",help="Installed local Ollama model; sends sanitized control IDs to loopback only")
     p.add_argument("--authorized-test-device",action="store_true",required=True)
+    p = commands.add_parser("snapshot-campaign")
+    p.add_argument("--serial",required=True)
+    p.add_argument("--apk",required=True)
+    p.add_argument("--branches",required=True)
+    p.add_argument("--authorize-destructive-avd-restore",action="store_true",required=True)
     p = commands.add_parser("matrix")
     p.add_argument("--apk",required=True)
     p.add_argument("--branches",required=True,help="JSON branch file with independent emulator serials")
@@ -107,6 +113,10 @@ def main(argv=None):
             run=execute(RunSpec(args.serial,args.package,args.apk,steps,args.seed,
                                 args.authorized_test_device,args.expected_text,args.diagnostics,args.scenario,args.strategy,args.local_model,flow),store,Bridge())
             result=store.report(run)
+        elif args.command=="snapshot-campaign":
+            branchfile=Path(args.branches)
+            if branchfile.stat().st_size>65536:raise ValueError("Branch manifest too large")
+            result=snapshot_campaign(store,Bridge(),args.serial,args.apk,json.loads(branchfile.read_text()),args.authorize_destructive_avd_restore)
         elif args.command=="matrix":
             branchfile=Path(args.branches)
             if branchfile.stat().st_size>65536:raise ValueError("Branch manifest too large")
@@ -134,6 +144,7 @@ def main(argv=None):
             return 2
         if args.command=="verify-repair" and result["outcome"]!="verified_for_contract":return 2
         if args.command=="check-patch" and result["status"]!="applicable":return 2
+        if args.command=="snapshot-campaign" and (result["state"]!="completed" or any(b["status"]!="observed" or b.get("verdicts")!=["pass"] for b in result["branches"])):return 2
         if args.command=="matrix" and any(b["status"]!="observed" for b in result["branches"]):return 2
         return 0
     except Exception as exc:
