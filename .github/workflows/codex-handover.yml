@@ -1,0 +1,29 @@
+name: Codex Handover Export
+on:
+  push:
+    branches: ['handover/codex-export']
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 607219b4b0b8a3be20e75bcefaf0d8b40b578533
+          fetch-depth: 0
+      - name: Export exact tracked source and history
+        run: |
+          mkdir -p handover-export
+          git archive --format=zip --prefix=source/ 607219b4b0b8a3be20e75bcefaf0d8b40b578533 > handover-export/source.zip
+          git branch codex-base 607219b4b0b8a3be20e75bcefaf0d8b40b578533
+          git bundle create handover-export/AEGIS-STUDIO.bundle codex-base
+          git bundle verify handover-export/AEGIS-STUDIO.bundle
+          git ls-tree -r 607219b4b0b8a3be20e75bcefaf0d8b40b578533 > handover-export/git-tree.txt
+          git log --format='%h %ad %s' --date=iso-strict 607219b4b0b8a3be20e75bcefaf0d8b40b578533 > handover-export/git-history.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codex-source-export
+          path: handover-export/
+          if-no-files-found: error
