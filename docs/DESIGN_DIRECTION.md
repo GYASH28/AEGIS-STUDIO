@@ -19,3 +19,6 @@ Iteration 2 replaces the generic launchpad with an original layered landscape, a
 Iteration 3: real run-history strip, resize-aware device viewport and a three-way screenshot comparison with exact changed-pixel mask. The mask is not an aesthetic judgment. Screenshot baselines are not yet approved/versioned across builds.
 
 Iteration 4: split-view campaign composer, global campaign context, keyboard activation of observed paths, event playback and scrubbing, graph pan/zoom/fit. Playback is recorded event sequence, not continuous video. UI verification exercises selection and playback controls.
+
+## Reference fidelity pass — Launchpad
+The selected 1672 × 941 cinematic mockup is the layout target: 238 px navigation rail, compact top toolbar, uninterrupted atmospheric header, three feature shortcuts, project/metric strip, side-by-side charts, compact recent-run table, and a full-height release cockpit with a readiness ring, gates, evidence shortcuts and device inventory. The original mockup's mountain artwork is approximated with a native painted landscape, not embedded UI pixels. All displayed metrics are actual local ledger observations, not the reference's fictional banking project or percentages. Screenshots at 1672, 1440 and 1120 widths are collected by desktop CI. The remaining workspaces retain their existing native compositions.

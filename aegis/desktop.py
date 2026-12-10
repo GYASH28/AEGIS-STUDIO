@@ -23,11 +23,26 @@ from .flows import load_flow
 from .external import capture_perfetto,export_trace,import_junit
 from .baselines import Baselines
 from .snapshots import snapshot_campaign
+from .launchpad import Atmosphere, BrandMark, EvidenceChart, ReadinessRing, font
+from datetime import datetime
 
 STYLE = """
-QWidget { background: #0c1020; color: #e8eafa; font-family: 'Segoe UI'; font-size: 13px; }
+QWidget { background: #0b1120; color: #edf0fa; font-family: 'Segoe UI'; font-size: 13px; }
+QWidget#transparent { background:transparent; }
+QFrame#glass { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(39,42,72,220),stop:0.5 rgba(19,29,48,240),stop:1 rgba(23,30,49,235)); border:1px solid #44465e; border-radius:12px; }
+QFrame#glassSoft { background:rgba(24,34,54,224); border:1px solid #39455c; border-radius:9px; }
+QLabel#display { color:#f8f6ff; font-family:Georgia; font-size:42px; font-weight:500; }
+QLabel#displaySmall { color:#f8f6ff; font-family:Georgia; font-size:29px; font-weight:500; }
+QLabel#homeMetric { font-family:Georgia; font-size:29px; color:#f7f4ff; }
+QLabel#homeEyebrow { color:#c4cce2; font-size:11px; font-weight:600; letter-spacing:2px; }
+QLabel#homeMeta { color:#b4bed1; font-size:11px; }
+QPushButton#quiet { background:rgba(30,40,63,205); border:1px solid #424b65; border-radius:8px; padding:8px 11px; }
+QPushButton#quiet:hover { background:#333958; border-color:#a28ddd; }
+QListWidget#recentRuns { background:transparent; border:none; padding:0; }
+QListWidget#recentRuns::item { padding:2px; border-bottom:1px solid #303a50; }
+QListWidget#recentRuns::item:selected { background:#352a58; }
 QMainWindow { background: #0c1020; }
-QFrame#rail { background:#101422; border-right:1px solid #25283d; }
+QFrame#rail { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #090e19,stop:.75 #10172b,stop:1 #19172f); border-right:1px solid #34394e; }
 QFrame#panel { background:#141a2b; border:1px solid #2c3248; border-radius:12px; }
 QLabel#capture { background:#090d17; border:1px solid #242b40; border-radius:8px; }
 QScrollBar:vertical { background:#101422; width:8px; margin:0; }
@@ -53,7 +68,7 @@ QPushButton#primary { background:#7149e8; border:1px solid #a087ff; color:#fff; 
 QPushButton#primary:hover { background:#8463ed; }
 QPushButton#nav { background:transparent; border:1px solid transparent; color:#bfc5dc; }
 QPushButton#nav:hover { background:#1d243a; }
-QPushButton#nav:checked { background:#302452; border:1px solid #7761b6; color:#fff; }
+QPushButton#nav:checked { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #5841a0,stop:1 #30294f); border:1px solid #8d79c1; color:#fff; }
 QLineEdit,QComboBox,QSpinBox,QPlainTextEdit,QListWidget { background:#101626; border:1px solid #343b54; border-radius:7px; padding:8px; selection-background-color:#6246c7; }
 QLineEdit:focus,QComboBox:focus,QSpinBox:focus,QListWidget:focus { border:2px solid #ab9cff; }
 QListWidget::item { padding:9px; border-radius:5px; }
@@ -250,35 +265,36 @@ class Studio(QMainWindow):
         self.store=Store(root or Path.home()/".aegis")
         self.bridge=Bridge();self.worker=None;self.selected_run=None;self.observations=[];self.completion=None
         self.setWindowTitle("AEGIS Studio — Android Quality Intelligence")
-        self.resize(1440,900);self.setMinimumSize(1120,690)
+        self.resize(1672,941);self.setMinimumSize(1120,690)
         self.setStyleSheet(STYLE)
         outer=QWidget();self.setCentralWidget(outer)
         layout=QHBoxLayout(outer);layout.setContentsMargins(0,0,0,0);layout.setSpacing(0)
-        rail=QFrame();rail.setObjectName("rail");rail.setFixedWidth(230)
-        r=QVBoxLayout(rail);r.setContentsMargins(13,18,13,15);r.setSpacing(5)
-        brand=label("◈  AEGIS Studio","section");r.addWidget(brand);r.addWidget(label("Android quality intelligence","muted"));r.addSpacing(19)
+        rail=QFrame();rail.setObjectName("rail");rail.setFixedWidth(238)
+        r=QVBoxLayout(rail);r.setContentsMargins(11,12,11,12);r.setSpacing(7)
+        brandrow=QHBoxLayout();brandrow.setContentsMargins(10,0,0,0);brandrow.addWidget(BrandMark())
+        brandcol=QVBoxLayout();brandcol.setSpacing(1);brandcol.addWidget(label("AEGIS Studio","section"));brandcol.addWidget(label("Android Quality Intelligence","homeMeta"));brandrow.addLayout(brandcol,1);r.addLayout(brandrow);r.addSpacing(8)
         self.nav={};self.stack=QStackedWidget()
         nav_scroll=QScrollArea();nav_scroll.setWidgetResizable(True)
         nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        nav_content=QWidget();nl=QVBoxLayout(nav_content);nl.setContentsMargins(0,0,0,0);nl.setSpacing(3)
-        names=["Launchpad","Run Builder","Live Laboratory","Evidence Theater","Application Universe",
+        nav_content=QWidget();nav_content.setObjectName("transparent");nav_scroll.setStyleSheet("QScrollArea{background:transparent;border:0;}");nl=QVBoxLayout(nav_content);nl.setContentsMargins(0,0,0,0);nl.setSpacing(3)
+        names=["Launchpad","Release Cockpit","Run Builder","Live Laboratory","Application Universe","Evidence Theater",
                "Visual Atelier","Motion Microscope","Contract Studio","Defect Inbox","Reproduction Studio",
-               "Repair Review","Device Lab","Release Cockpit","Rulebook","Settings"]
-        groups={0:"WORKSPACE",3:"INVESTIGATE",10:"VERIFY",13:"LIBRARY"}
+               "Repair Review","Device Lab","Rulebook","Settings"]
+        icon_order=[0,8,1,2,4,3,5,6,5,6,4,6,7,6,1]
         for index,name in enumerate(names):
-            if index in groups:nl.addSpacing(5);nl.addWidget(label(groups[index],"eyebrow"))
             b=button(name,lambda _,n=name:self.go(n));b.setObjectName("nav");b.setCheckable(True)
-            b.setStyleSheet("padding:7px 9px");b.setIcon(nav_icon(index));b.setIconSize(QSize(17,17))
+            b.setStyleSheet("padding:9px 13px;font-size:13px;");b.setMinimumHeight(37);b.setIcon(nav_icon(icon_order[index]));b.setIconSize(QSize(19,19))
             self.nav[name]=b;nl.addWidget(b)
         nl.addStretch();nav_scroll.setWidget(nav_content);r.addWidget(nav_scroll,1)
-        r.addWidget(label("ENGINE  /  LOCAL","eyebrow"))
-        self.engine_state=label("No active campaign","muted");r.addWidget(self.engine_state)
-        r.addWidget(label("v0.1  •  experimental","muted"))
+        engine=QFrame();engine.setObjectName("glassSoft");el=QVBoxLayout(engine);el.setContentsMargins(12,10,12,10);el.setSpacing(5)
+        el.addWidget(label("Execution engine","section"));self.engine_state=label("No active campaign","muted");el.addWidget(self.engine_state)
+        el.addWidget(label("Local workspace  ·  v0.1 alpha","homeMeta"));r.addWidget(engine)
         layout.addWidget(rail)
-        content=QWidget();c=QVBoxLayout(content);c.setContentsMargins(26,20,26,20);c.setSpacing(16)
-        top=QHBoxLayout();top.addWidget(label("AEGIS  /  LOCAL WORKSPACE","eyebrow"),1);top.addWidget(button("Search workspaces     Ctrl+K",self.command_palette));top.addStretch()
+        content=QWidget();c=QVBoxLayout(content);c.setContentsMargins(0,0,0,0);c.setSpacing(0)
+        header=QFrame();header.setStyleSheet("QFrame{background:#101728;border-bottom:1px solid #323a51;}");top=QHBoxLayout(header);top.setContentsMargins(20,10,18,10);top.setSpacing(10)
+        search=button("⌕  Search workspaces, runs…   Ctrl+K",self.command_palette);search.setObjectName("quiet");search.setMinimumWidth(278);top.addWidget(search);top.addStretch()
         self.global_run=QComboBox();self.global_run.setMinimumWidth(160);self.global_run.setMaximumWidth(280);self.global_run.setAccessibleName("Selected campaign for all workspaces");self.global_run.currentIndexChanged.connect(self.global_run_changed);top.addWidget(self.global_run)
-        top.addWidget(button("Refresh",self.refresh));top.addWidget(button("New campaign",lambda:self.go("Run Builder"),True));c.addLayout(top)
+        top.addWidget(button("Refresh",self.refresh));top.addWidget(button("New campaign",lambda:self.go("Run Builder"),True));top.addWidget(button("Settings",lambda:self.go("Settings")));c.addWidget(header)
         c.addWidget(self.stack,1);layout.addWidget(content,1)
         self.pages={}
         self.build_home();self.build_builder();self.build_live();self.build_evidence()
@@ -302,7 +318,7 @@ class Studio(QMainWindow):
         l.addWidget(button("Open selected workspace",launch,True));populate("");q.setFocus();d.exec()
 
     def page(self,name,subtitle):
-        w=QWidget();l=QVBoxLayout(w);l.setContentsMargins(0,0,0,0);l.setSpacing(14)
+        w=QWidget();l=QVBoxLayout(w);l.setContentsMargins(20,18,20,18);l.setSpacing(14)
         l.addWidget(label(name,"title"));l.addWidget(label(subtitle,"muted"))
         self.pages[name]=self.stack.addWidget(w)
         return l
@@ -317,35 +333,106 @@ class Studio(QMainWindow):
         if name=="Rulebook":self.refresh_rules()
 
     def build_home(self):
-        l=self.page("Launchpad","Your local Android quality command center")
-        columns=QHBoxLayout();columns.setSpacing(14)
-        left=QVBoxLayout();left.setSpacing(12);left.addWidget(Banner())
-        p,pl=panel()
-        header=QHBoxLayout();header.addWidget(label("Campaign history","section"));header.addStretch()
-        header.addWidget(button("Configure run",lambda:self.go("Run Builder"),True));pl.addLayout(header)
-        row=QHBoxLayout();self.metrics=[]
-        for t in ("Campaigns","Observed","Failed","Unresolved"):
-            col=QVBoxLayout();col.addWidget(label(t,"muted"));v=label("—","metric");col.addWidget(v);self.metrics.append(v);row.addLayout(col,1)
-        pl.addLayout(row)
-        self.run_strip=RunHistoryStrip();pl.addWidget(self.run_strip)
-        self.history_empty=label("No campaigns recorded. Start by connecting a dedicated emulator and selecting an Android package.","muted")
-        pl.addWidget(self.history_empty)
-        self.history=QListWidget();self.history.itemDoubleClicked.connect(self.open_history);pl.addWidget(self.history,1)
-        self.open_btn=button("Open selected evidence  →",self.open_history);pl.addWidget(self.open_btn)
-        left.addWidget(p,1);columns.addLayout(left,65)
-        right=QVBoxLayout();p,pl=panel("Release dossier")
-        pl.addWidget(label("EVIDENCE-BACKED DECISION","eyebrow"))
-        pl.addWidget(GateDial())
-        pl.addWidget(label("NOT CERTIFIED","caution"))
-        for name in ("Functional contracts","Visual & accessibility","Physical performance","Security controls","Regression coverage"):
-            pl.addWidget(label("○   "+name+"  /  not verified","muted"))
-        pl.addWidget(button("Inspect release requirements",lambda:self.go("Release Cockpit")))
-        right.addWidget(p)
-        p,pl=panel("Laboratory setup")
-        info=doctor();self.setup_state=label("ADB "+("detected" if info["adb"] else "not detected")+"   •   Build-Tools "+("detected" if info["aapt"] else "not detected"),"muted")
-        pl.addWidget(self.setup_state);pl.addWidget(label("Use an isolated emulator with synthetic data. No cloud account is required.","muted"))
-        pl.addWidget(button("Open Device Lab",lambda:self.go("Device Lab"),True));right.addWidget(p,1)
-        columns.addLayout(right,35);l.addLayout(columns,1)
+        # All controls are real native widgets. A scroll area keeps smaller windows usable.
+        scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        home=Atmosphere();home.setMinimumSize(850,770);scroll.setWidget(home);self.pages["Launchpad"]=self.stack.addWidget(scroll)
+        columns=QHBoxLayout(home);columns.setContentsMargins(17,9,17,11);columns.setSpacing(13)
+        def glass(title=None,soft=False):
+            p=QFrame();p.setObjectName("glassSoft" if soft else "glass")
+            l=QVBoxLayout(p);l.setContentsMargins(13,11,13,11);l.setSpacing(7)
+            if title:l.addWidget(label(title,"section"))
+            return p,l
+        def quick(text,action):
+            b=button(text,lambda:self.go(action));b.setObjectName("quiet");return b
+        def line():
+            f=QFrame();f.setObjectName("divider");f.setFixedHeight(1);return f
+        left=QWidget();left.setObjectName("transparent");ll=QVBoxLayout(left);ll.setContentsMargins(0,0,0,0);ll.setSpacing(10)
+        hero=QWidget();hero.setObjectName("transparent");hl=QVBoxLayout(hero);hl.setContentsMargins(15,9,7,0);hl.setSpacing(5)
+        hl.addWidget(label("P R O J E C T   L A U N C H P A D","homeEyebrow"))
+        heading=label("Your Android Quality\nCommand Center","display");heading.setStyleSheet("font-family:Georgia;font-size:40px;color:#fbf8ff;");hl.addWidget(heading)
+        sub=label("Test, analyze, and release with confidence —\nreal Android execution, evidence and local intelligence.","muted");sub.setStyleSheet("font-size:14px;color:#c3cbe0;");hl.addWidget(sub)
+        hl.addStretch()
+        features=QHBoxLayout();features.setSpacing(10)
+        for text,target in [("◈  Full-Spectrum Testing\n     Functional · UI · Performance","Run Builder"),("✧  Guided Exploration\n     Discover application behavior","Application Universe"),("◇  Evidence-Backed Releases\n     Every decision, with proof","Release Cockpit")]:
+            b=quick(text,target);b.setMinimumHeight(51);b.setStyleSheet("font-size:11px;text-align:left;");features.addWidget(b,1)
+        hl.addLayout(features);hero.setMinimumHeight(230);ll.addWidget(hero,30)
+        project,pl=glass()
+        top=QHBoxLayout();mark=label("◇");mark.setAlignment(Qt.AlignmentFlag.AlignCenter);mark.setFixedSize(40,40);mark.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #4773a4,stop:1 #206f66);border-radius:9px;font-size:24px;color:#c9fff0;");top.addWidget(mark)
+        projectcol=QVBoxLayout();projectcol.setSpacing(2);self.home_project=label("No project selected","section");self.home_project_meta=label("Choose an APK or a recorded campaign","homeMeta");projectcol.addWidget(self.home_project);projectcol.addWidget(self.home_project_meta);top.addLayout(projectcol,1)
+        top.addWidget(quick("Device Lab","Device Lab"));top.addWidget(quick("Test profiles","Run Builder"));pl.addLayout(top);pl.addWidget(line())
+        row=QHBoxLayout();row.setSpacing(10)
+        latest=QVBoxLayout();latest.setSpacing(3);latest.addWidget(label("Latest run","homeMeta"));self.home_latest=label("—","homeMetric");latest.addWidget(self.home_latest);self.home_latest_status=label("No recorded runs","homeMeta");latest.addWidget(self.home_latest_status);row.addLayout(latest,2)
+        self.metrics=[]
+        for title in ("Campaigns","Observed","Failed","Unresolved"):
+            col=QVBoxLayout();col.setSpacing(4);col.addWidget(label(title,"homeMeta"));v=label("0","homeMetric");col.addWidget(v);self.metrics.append(v);row.addLayout(col,1)
+        pl.addLayout(row);project.setMinimumHeight(152);ll.addWidget(project,20)
+        graphs=QHBoxLayout();graphs.setSpacing(10)
+        a,al=glass("↗  Observation Trend");al.addWidget(label("Captured observations · last 14 campaigns","homeMeta"));self.observation_chart=EvidenceChart("observations");al.addWidget(self.observation_chart,1);self.home_obs_note=label("No measurements yet","homeMeta");al.addWidget(self.home_obs_note)
+        b,bl=glass("◇  Defect Trend by Severity");bl.addWidget(label("Recorded findings · critical / high / medium / low","homeMeta"));self.defect_chart=EvidenceChart("defects");bl.addWidget(self.defect_chart,1);self.home_defect_note=label("No recorded findings","homeMeta");bl.addWidget(self.home_defect_note)
+        graphs.addWidget(a,1);graphs.addWidget(b,1);ll.addLayout(graphs,25)
+        recent,rl=glass();rh=QHBoxLayout();rh.addWidget(label("▤  Recent Runs","section"),1);self.open_btn=button("Open evidence  →",self.open_history);self.open_btn.setObjectName("quiet");rh.addWidget(self.open_btn);rl.addLayout(rh)
+        headings=QHBoxLayout();headings.setContentsMargins(5,0,5,0)
+        for name,stretch in [("Run",2),("Package",4),("Device",3),("Result",2)]:
+            headings.addWidget(label(name,"homeMeta"),stretch)
+        rl.addLayout(headings)
+        self.history_empty=label("No runs yet. Configure a campaign to record real evidence.","homeMeta");rl.addWidget(self.history_empty)
+        self.history=QListWidget();self.history.setObjectName("recentRuns");self.history.itemDoubleClicked.connect(self.open_history);self.history.itemActivated.connect(self.open_history);self.history.setMinimumHeight(50);rl.addWidget(self.history,1)
+        recent.setMinimumHeight(140);ll.addWidget(recent,23)
+        columns.addWidget(left,60)
+        right,r=glass();r.setContentsMargins(16,13,16,12);r.setSpacing(10)
+        r.addWidget(label("R E L E A S E   C O C K P I T","homeEyebrow"));r.addWidget(label("Release Readiness","displaySmall"))
+        self.home_release_context=label("Evidence-backed decision for selected campaign","muted");r.addWidget(self.home_release_context)
+        readiness=QHBoxLayout();readiness.setSpacing(10);ringcol=QVBoxLayout();ringcol.addWidget(ReadinessRing(),1);status=label("NOT CERTIFIED","caution");status.setAlignment(Qt.AlignmentFlag.AlignCenter);ringcol.addWidget(status);readiness.addLayout(ringcol,42)
+        checks=QVBoxLayout();checks.setSpacing(5)
+        for name in ("Functional tests","UI & visual checks","Performance","Security (MASVS)","Stability / soak"):
+            cell,cl=glass(soft=True);cl.setContentsMargins(8,5,8,5);cr=QHBoxLayout();cr.addWidget(label(name,"homeMeta"),1);cr.addWidget(label("—","caution"));cl.addLayout(cr);checks.addWidget(cell)
+        readiness.addLayout(checks,58);r.addLayout(readiness,1);r.addWidget(line())
+        title=QHBoxLayout();title.addWidget(label("◇  Release Gates","section"),1);title.addWidget(label("Not certified","homeMeta"));r.addLayout(title)
+        gates=QHBoxLayout();gates.setSpacing(6)
+        for name in ("Contracts","Coverage","Critical\ndefects","Performance","Security"):
+            box,bo=glass(soft=True);bo.setContentsMargins(3,7,3,7);bo.setSpacing(3);sym=label("○","caution");sym.setAlignment(Qt.AlignmentFlag.AlignCenter);bo.addWidget(sym)
+            t=label(name,"homeMeta");t.setAlignment(Qt.AlignmentFlag.AlignCenter);bo.addWidget(t);gates.addWidget(box,1)
+        r.addLayout(gates);r.addWidget(quick("Inspect release requirements  →","Release Cockpit"));r.addWidget(line())
+        r.addWidget(label("▱  Evidence Summary","section"))
+        tiles=QHBoxLayout();tiles.setSpacing(6);self.home_evidence=[]
+        for name,target in [("Reports","Evidence Theater"),("Replays","Reproduction Studio"),("Visual diff","Visual Atelier"),("Perf traces","Motion Microscope")]:
+            box,bo=glass(soft=True);bo.setContentsMargins(6,7,6,7);bo.setSpacing(5);bo.addWidget(quick(name,target));v=label("—","homeMeta");v.setAlignment(Qt.AlignmentFlag.AlignCenter);bo.addWidget(v);self.home_evidence.append(v);tiles.addWidget(box,1)
+        r.addLayout(tiles);r.addWidget(line())
+        dh=QHBoxLayout();dh.addWidget(label("▯  Device Health","section"),1);dh.addWidget(quick("Device Lab","Device Lab"));r.addLayout(dh)
+        self.home_devices=label("Inventory not scanned","homeMetric");r.addWidget(self.home_devices)
+        info=doctor();self.setup_state=label("ADB "+("detected" if info["adb"] else "not detected")+"  ·  Build-Tools "+("detected" if info["aapt"] else "not detected"),"homeMeta");r.addWidget(self.setup_state)
+        r.addWidget(label("Connect an isolated emulator to inspect availability. Online status is not a health certification.","muted"))
+        scan=button("Discover connected devices",self.discover);scan.setObjectName("quiet");r.addWidget(scan);columns.addWidget(right,40)
+
+    def update_home_context(self):
+        rid=self.selected_run
+        if not rid:
+            self.home_project.setText("No project selected");self.home_project_meta.setText("Choose an APK or a recorded campaign");self.home_release_context.setText("No campaign selected")
+            for v in self.home_evidence:v.setText("—")
+            return
+        record=next((row for row in self.store.runs() if row["id"]==rid),None)
+        if not record:return
+        events=self.store.events(rid)
+        self.home_project.setText(record["package"]);self.home_project_meta.setText("Local project  /  "+record["serial"])
+        self.home_release_context.setText("Campaign "+rid[:8]+"  ·  "+record["state"])
+        values=[str(sum(e["kind"]=="verdict" for e in events))+" verdicts",str(sum(e["kind"]=="action" for e in events))+" actions",str(sum(e["kind"]=="observation" for e in events))+" captures",str(sum(e["kind"]=="measurement" for e in events))+" samples"]
+        for w,value in zip(self.home_evidence,values):w.setText(value)
+
+    def refresh_home_history(self,runs):
+        self.home_latest.setText(runs[0]["id"][:8] if runs else "—")
+        self.home_latest_status.setText(runs[0]["state"].upper() if runs else "No recorded runs")
+        rows=[]
+        for run in reversed(runs[:14]):
+            events=self.store.events(run["id"])
+            row={"label":datetime.fromtimestamp(run["created"]).strftime("%b %d"),"observations":sum(e["kind"]=="observation" for e in events),"low":0,"medium":0,"high":0,"critical":0,"other":0}
+            for e in events:
+                if e["kind"]=="finding":
+                    severity=e["payload"].get("severity","other")
+                    row[severity if severity in ("low","medium","high","critical") else "other"]+=1
+            rows.append(row)
+        self.observation_chart.set_rows(rows);self.defect_chart.set_rows(rows)
+        self.home_obs_note.setText(str(sum(r["observations"] for r in rows))+" captured observations" if rows else "No measurements yet")
+        self.home_defect_note.setText(str(sum(sum(r[k] for k in ("low","medium","high","critical","other")) for r in rows))+" recorded findings" if rows else "No recorded findings")
 
     def build_builder(self):
         l=self.page("Run Builder","Design a bounded, authorized campaign before execution")
@@ -752,6 +839,7 @@ class Studio(QMainWindow):
                 self.device_list.addItem(d.serial+"  •  "+d.state+"  "+d.detail)
                 if d.state=="device":self.device_select.addItem(d.serial,d.serial)
             self.adb_note.setText(str(len(devices))+" device(s) reported by ADB")
+            self.home_devices.setText(str(sum(d.state=="device" for d in devices))+" / "+str(len(devices))+" online")
         self.task(lambda cancel,emit:self.bridge.devices(),done)
 
     def choose_apk(self):
@@ -825,12 +913,16 @@ class Studio(QMainWindow):
         values=[len(runs),sum(r["state"]=="observed" for r in runs),sum(r["state"]=="failed" for r in runs),
                 sum(r["state"] in ("inconclusive","running","interrupted","cancelled") for r in runs)]
         for w,v in zip(self.metrics,values):w.setText(str(v))
-        self.run_strip.set_runs(runs)
+        self.refresh_home_history(runs)
         self.global_run.blockSignals(True);self.global_run.clear()
         self.history.clear();self.history_empty.setVisible(not runs);self.open_btn.setEnabled(bool(runs));self.run_select.blockSignals(True);self.run_select.clear()
         for r in runs:
             desc=r["package"]+"    /    "+r["state"].upper()+"    /    "+r["id"][:8]
-            item=QListWidgetItem(desc);item.setData(Qt.ItemDataRole.UserRole,r["id"]);self.history.addItem(item)
+            item=QListWidgetItem();item.setData(Qt.ItemDataRole.UserRole,r["id"]);item.setSizeHint(QSize(0,28));self.history.addItem(item)
+            cell=QWidget();cell.setObjectName("transparent");cl=QHBoxLayout(cell);cl.setContentsMargins(5,0,5,0);cl.setSpacing(5)
+            for value,stretch in [(r["id"][:8],2),(r["package"],4),(r["serial"],3),(r["state"].upper(),2)]:
+                t=label(value,"homeMeta");t.setWordWrap(False);t.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred);cl.addWidget(t,stretch)
+            item.setText("");self.history.setItemWidget(item,cell);item.setData(Qt.ItemDataRole.AccessibleTextRole,desc)
             self.run_select.addItem(desc,r["id"]);self.global_run.addItem(desc,r["id"])
         if self.selected_run:
             i=self.run_select.findData(self.selected_run)
@@ -839,7 +931,7 @@ class Studio(QMainWindow):
         self.selected_run=self.run_select.currentData()
         self.global_run.setCurrentIndex(self.global_run.findData(self.selected_run));self.global_run.blockSignals(False)
         if self.history.count():self.history.setCurrentRow(0)
-        self.update_release()
+        self.update_release();self.update_home_context()
 
     def open_history(self,*args):
         item=self.history.currentItem()
@@ -853,7 +945,7 @@ class Studio(QMainWindow):
         if rid and hasattr(self,"run_select"):self.run_select.setCurrentIndex(self.run_select.findData(rid))
 
     def run_changed(self,*args):
-        self.selected_run=self.run_select.currentData();self.global_run.blockSignals(True);self.global_run.setCurrentIndex(self.global_run.findData(self.selected_run));self.global_run.blockSignals(False);self.load_selected()
+        self.selected_run=self.run_select.currentData();self.global_run.blockSignals(True);self.global_run.setCurrentIndex(self.global_run.findData(self.selected_run));self.global_run.blockSignals(False);self.load_selected();self.update_home_context()
 
     def load_selected(self):
         self.stop_playback();self.timeline_slider.blockSignals(True);self.timeline_slider.setRange(0,0);self.timeline_slider.blockSignals(False);self.event_position.setText("0 / 0")
