@@ -11,6 +11,7 @@ from .matrix import campaign
 from .security import audit
 from .benchmark import evaluate
 from .ownership import device_lock
+from .repair import verify_candidate,check_patch
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="aegis")
@@ -41,6 +42,14 @@ def main(argv=None):
     p.add_argument("--apk",required=True)
     p.add_argument("--branches",required=True,help="JSON branch file with independent emulator serials")
     p.add_argument("--authorized-test-device",action="store_true",required=True)
+    p = commands.add_parser("verify-repair")
+    p.add_argument("source")
+    p.add_argument("--serial",required=True)
+    p.add_argument("--apk",required=True)
+    p.add_argument("--authorized-test-device",action="store_true",required=True)
+    p = commands.add_parser("check-patch")
+    p.add_argument("repository")
+    p.add_argument("patch")
     p = commands.add_parser("replay")
     p.add_argument("source")
     p.add_argument("--serial",required=True)
@@ -81,6 +90,10 @@ def main(argv=None):
             branchfile=Path(args.branches)
             if branchfile.stat().st_size>65536:raise ValueError("Branch manifest too large")
             result=campaign(store,Bridge(),args.apk,json.loads(branchfile.read_text()),args.authorized_test_device)
+        elif args.command=="verify-repair":
+            result=verify_candidate(store,Bridge(),args.source,args.serial,args.apk,args.authorized_test_device)
+        elif args.command=="check-patch":
+            result=check_patch(args.repository,args.patch)
         elif args.command=="replay":
             run=replay(store,Bridge(),args.source,args.serial,args.apk,args.authorized_test_device)
             result=store.report(run)
@@ -98,6 +111,8 @@ def main(argv=None):
         print(json.dumps(result,indent=2))
         if args.command in ("run","replay") and result["run"]["state"]!="observed":
             return 2
+        if args.command=="verify-repair" and result["outcome"]!="verified_for_contract":return 2
+        if args.command=="check-patch" and result["status"]!="applicable":return 2
         if args.command=="matrix" and any(b["status"]!="observed" for b in result["branches"]):return 2
         return 0
     except Exception as exc:

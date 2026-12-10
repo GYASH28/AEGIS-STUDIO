@@ -17,7 +17,7 @@ class ReplayAction:
     y: int
 
 def recorded_actions(report):
-    if not report["evidence_integrity"] or report["run"]["state"]=="running":
+    if not report["evidence_integrity"] or report.get("ledger_integrity")=="mismatch" or report["run"]["state"]=="running":
         raise ValueError("Replay requires a completed, integrity-checked source run")
     result=[]
     for event in report["events"]:

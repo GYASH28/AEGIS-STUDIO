@@ -18,6 +18,7 @@ from .investigation import reproduction_plan, inspect_git
 from .visual import compare_png
 from .replay import replay
 from .security import audit
+from .repair import verify_candidate,check_patch
 
 STYLE = """
 QWidget { background: #0c1020; color: #e8eafa; font-family: 'Segoe UI'; font-size: 13px; }
@@ -449,17 +450,39 @@ class Studio(QMainWindow):
         l=self.page("Repair Review","Read-only review of a trusted local Git working tree")
         p,pl=panel("Source change inspection")
         self.repair_path=label("No repository selected","muted");pl.addWidget(self.repair_path)
-        pl.addWidget(button("Choose local Git repository",self.choose_repo,True))
+        controls=QHBoxLayout();controls.addWidget(button("Choose local Git repository",self.choose_repo,True));controls.addWidget(button("Check patch applicability",self.check_local_patch));pl.addLayout(controls)
+        self.repair_repo=None
         self.repair_text=QPlainTextEdit();self.repair_text.setReadOnly(True);pl.addWidget(self.repair_text,1)
-        pl.addWidget(label("AEGIS does not apply a patch, execute project code, or claim a repair is verified.","muted"));l.addWidget(p,1)
+        pl.addWidget(label("Source inspection and patch checks are read-only. Candidate APK verification is separate and requires a fresh emulator.","muted"))
+        pl.addWidget(button("Verify corrected APK against selected failure",self.verify_repair,True));l.addWidget(p,1)
 
     def choose_repo(self):
         path=QFileDialog.getExistingDirectory(self,"Choose your trusted local repository")
         if not path:return
-        self.repair_path.setText(path)
+        self.repair_repo=path;self.repair_path.setText(path)
         def done(result):
             self.repair_text.setPlainText("STATUS\n"+result["status"]+"\nUNSTAGED DIFF\n"+result["unstaged"]+"\nSTAGED DIFF\n"+result["staged"])
         self.task(lambda cancel,emit:inspect_git(path),done)
+
+    def check_local_patch(self):
+        if not self.repair_repo:
+            QMessageBox.information(self,"Select repository","Choose a trusted local Git repository first.");return
+        path,_=QFileDialog.getOpenFileName(self,"Select local patch","","Patch (*.patch *.diff)")
+        if path:self.task(lambda cancel,emit:check_patch(self.repair_repo,path),lambda result:self.repair_text.setPlainText(json.dumps(result,indent=2)))
+
+    def verify_repair(self):
+        if self.worker and self.worker.isRunning():return
+        source=self.selected_run;serial=self.device_select.currentData()
+        if not source or not serial or not serial.startswith("emulator-"):
+            QMessageBox.warning(self,"Configure verification","Select an explicit contract failure in Evidence Theater and a dedicated emulator in Run Builder.");return
+        path,_=QFileDialog.getOpenFileName(self,"Choose candidate APK","","Android APK (*.apk)")
+        if not path:return
+        if QMessageBox.question(self,"Authorize candidate verification","Confirm a fresh disposable emulator without the package, and synthetic data. Proceed?")!=QMessageBox.StandardButton.Yes:return
+        self.live_log.clear();self.live_status.setText("Verifying candidate");self.cancel_btn.setEnabled(True);self.go("Live Laboratory")
+        def done(result):
+            self.selected_run=result["candidate"];self.refresh();self.load_selected()
+            self.repair_text.setPlainText(json.dumps(result,indent=2));self.go("Repair Review")
+        self.task(lambda cancel,emit:verify_candidate(self.store,self.bridge,source,serial,path,True,cancel,emit),done)
 
     def build_rules(self):
         l=self.page("Rulebook","Persistent, human-reviewed local testing guidance")

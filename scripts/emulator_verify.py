@@ -69,3 +69,11 @@ for variant,kind in [("logic","explicit_contract_failure"),("crash","target_java
 metrics=evaluate(cases)
 Path("build/android-evidence/seeded-benchmark.json").write_text(json.dumps({"cases":cases,"metrics":metrics},indent=2))
 assert metrics["tp"]==2 and metrics["fp"]==0 and metrics["unknown"]==0,metrics
+
+# Independently verify the corrected binary against the wrong-increment trace.
+from aegis.repair import verify_candidate
+logic=next(c["run"] for c in cases if c["id"]=="logic")
+bridge.device(serial,["uninstall",pkg],timeout=60)
+repaired=verify_candidate(store,bridge,logic,serial,apk,True)
+Path("build/android-evidence/repair-verification.json").write_text(json.dumps(repaired,indent=2))
+assert repaired["outcome"]=="verified_for_contract",repaired

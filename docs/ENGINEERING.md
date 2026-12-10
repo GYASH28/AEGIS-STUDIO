@@ -46,3 +46,6 @@ Use Android SDK apksigner (https://developer.android.com/tools/apksigner) and ma
 
 ### Reliability hardening
 A per-host/per-user advisory file lock serializes AEGIS device ownership across workspaces and releases on worker process exit. Other ADB clients and OS users are not controlled. SQLite report reads use a consistent snapshot; new event sequences carry SHA-256 predecessor seals. Legacy sequences remain unsealed. This detects accidental modification but is not a signature or defense against an attacker who can rewrite both the ledger and hashes. Interrupted runs still require explicit recovery; no implicit device reset.
+
+### Independent candidate verification
+Patch applicability and binary verification are separate. The trusted local repository review never modifies files or invokes app build scripts. Candidate verification demands a different digest, matching package/device, verified source evidence and explicit failing contract, then executes the matched interaction route and reevaluates the contract. The CI seeded logic defect is paired with a corrected APK; no autonomous patch generation or automatic merge.
