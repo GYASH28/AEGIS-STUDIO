@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AEGIS Studio workspace mockups</title>
+<style>
+:root{color-scheme:dark;--ink:#0b101d;--panel:#121b30;--raised:#17223a;--line:#34405a;--text:#f0eefb;--muted:#b1bed6;--lav:#c6b4ff;--mint:#79ddca;--hold:#f2bc82;--error:#ff9bac}
+*{box-sizing:border-box}body{margin:0;background:var(--ink);font:15px/1.52 system-ui,sans-serif;color:var(--text)}
+.app{min-height:100vh;display:grid;grid-template-columns:218px minmax(0,1fr)}nav{background:#0f1729;border-right:1px solid var(--line);padding:24px 16px}
+.brand{font-weight:750;font-size:19px;letter-spacing:.02em;margin:0 9px 3px}.brand i{color:var(--lav);font-style:normal;margin-right:8px}nav small{display:block;color:var(--muted);margin:0 9px 25px}
+nav a{display:block;padding:9px 10px;margin:3px 0;border:1px solid transparent;border-radius:6px;text-decoration:none;color:var(--muted)}
+nav a[aria-current]{border-color:#6c5b9d;background:#302647;color:white}nav a:hover{background:#25253f}a:focus-visible{outline:2px solid var(--lav);outline-offset:3px}
+main{padding:29px clamp(19px,3vw,45px);max-width:1600px;width:100%;margin:auto 0}.meta{color:var(--lav);font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+h1{font:normal clamp(35px,4vw,56px)/1.02 Georgia,serif;margin:8px 0 7px}h2{font-size:17px;margin:0 0 9px}h3{font-size:14px;margin:0 0 5px}p{margin:0;color:var(--muted)}code{color:#d8cdf9;overflow-wrap:anywhere}
+header{margin-bottom:24px}.strip{border:1px solid var(--line);border-left:3px solid var(--lav);border-radius:7px;background:#161f35;display:flex;justify-content:space-between;gap:16px;padding:13px 17px;margin:0 0 13px}.strip strong{font-size:16px}
+.grid{display:grid;gap:13px;grid-template-columns:minmax(0,1.85fr) minmax(250px,1fr);align-items:stretch}.equal{grid-template-columns:repeat(2,minmax(0,1fr))}.three{grid-template-columns:repeat(3,minmax(0,1fr))}.wide{grid-column:1/-1}
+section{border:1px solid var(--line);background:var(--panel);padding:16px 17px;border-radius:9px;min-width:0}.surface{background:#0e1628;border:1px solid #313c57;border-radius:6px;padding:12px;margin-top:10px}.field,.lane{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #2d3850}.field:last-child,.lane:last-child{border:0}.field span:first-child,.lane span:first-child{font-weight:600}.field span:last-child,.lane span:last-child{color:var(--muted);text-align:right}
+.act{display:inline-block;border:1px solid #7063a3;background:#342b54;color:#f3eeff;padding:7px 11px;border-radius:5px;font-size:13px;margin-top:12px}.aside{border-top:1px solid var(--line);margin-top:12px;padding-top:11px}
+.hold{color:var(--hold)!important}.mint{color:var(--mint)!important}.error{color:var(--error)!important}.quiet{color:var(--muted)!important}.elapsed{font-variant-numeric:tabular-nums}
+.empty{min-height:148px;display:grid;place-items:center;text-align:center;color:var(--muted);padding:18px;background:#0a1120;border:1px solid #2d3750;border-radius:6px;margin-top:11px}
+.device{min-height:230px;border:1px solid #66568d;border-radius:17px;max-width:165px;margin:12px auto 0;background:#0b1326;display:grid;place-items:center;text-align:center;color:var(--muted);padding:10px}
+.table{width:100%;border-collapse:collapse;margin-top:7px}th{text-align:left;padding:8px;color:var(--muted);font-weight:500}td{border-top:1px solid #303b51;padding:8px;vertical-align:top}.highlight{background:#272642}
+.stack{display:grid;gap:10px}.path{display:flex;gap:12px;justify-content:center;align-items:center;min-height:140px;flex-wrap:wrap}.node{border:1px solid #7b6ab2;background:#30284c;border-radius:7px;padding:12px 16px}
+.list{margin:8px 0 0;padding-left:22px}.list li{padding:5px;color:var(--muted)}.legend{margin-top:15px;color:var(--muted);font-size:13px}
+@media(max-width:900px){.app{grid-template-columns:170px minmax(0,1fr)}.grid,.equal,.three{grid-template-columns:1fr}.strip{flex-wrap:wrap}}
+@media(max-width:600px){.app{display:block}nav ul{display:flex;flex-wrap:wrap}nav small{margin-bottom:10px}nav a{display:inline-block}main{padding:17px}}
+</style>
+<div class="app"><nav aria-label="Workspace mockups"><div class="brand"><i>◭</i>AEGIS Studio</div><small>Workspace design review</small><div id="nav"></div></nav><main id="main" tabindex="-1"></main></div>
+<script>
+const sec=(t,b,c='')=>`<section class="${c}"><h2>${t}</h2>${b}</section>`;
+const row=(a,b,c='')=>`<div class="field"><span>${a}</span><span class="${c}">${b}</span></div>`;
+const panel=(a)=>`<div class="surface">${a}</div>`;
+const empty=(a)=>`<div class="empty">${a}</div>`;
+const act=(a)=>`<span class="act">${a}</span>`;
+const table=(heads,rows)=>`<table class="table"><thead><tr>${heads.map(h=>`<th scope="col">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(d=>`<td>${d}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+const layout=(b,c='')=>`<div class="grid ${c}">${b}</div>`;
+const strip=(a,b)=>`<div class="strip"><strong>${a}</strong><span>${b}</span></div>`;
+const workspaces=[
+['release','Release Cockpit','Review the evidence required for a specific candidate.',
+strip('<span class="hold">Release held</span>','com.aegis.fixture &nbsp;·&nbsp; Draft layout')+
+layout(sec('Required gates',table(['Requirement','State','Evidence'],[
+['Candidate integrity','Verified','APK and ledger digests'],['Confirmed failures','Verified','Completed fixture campaign'],['Recorded contracts','Verified','Authored fixture flow'],['Supported-device regression','Unverified','Release matrix required'],['Physical performance','Unverified','Device benchmark required'],['Accessibility','Unverified','Independent assessment required'],['Security and privacy','Unverified','Required controls review']]))+
+sec('Gate evidence',`<h3>Supported-device regression</h3><p>Attach the required device matrix and approved journey coverage for this candidate.</p>`+panel(row('Policy','AEGIS release v1')+row('Exception','None recorded'))+act('Record exception')+act('Export assessment'))+
+sec('Supporting reports','<p>Review APK and imported test reports alongside the release assessment.</p>'+act('Inspect APK signature and manifest')+act('Import JUnit XML'),'wide'))],
+['builder','Run Builder','Define exactly what the laboratory is allowed to run.',
+strip('New campaign','Draft &nbsp;·&nbsp; No device selected')+
+layout(sec('Target and device',panel(row('Application','Choose authorized APK')+row('Device','Discover available targets')+row('Install','Clean install'))+'<div class="aside"><h2>Contract and scope</h2></div>'+panel(row('Contract','Choose a saved contract')+row('Execution','Bounded exploration')+row('Recovery','Disposable emulator only')))+
+sec('Preflight','<p>Complete application and device setup before execution.</p>'+panel(row('APK digest','Pending','hold')+row('Device identity','Pending','hold')+row('Explicit authorization','Required','hold'))+act('Review campaign'))+
+sec('Collection budget',panel(row('Actions','Set action limit')+row('Evidence','Choose screenshot and diagnostics lanes')),'wide'))],
+['live','Live Laboratory','Observe the latest confirmed capture and the actions that produced it.',
+strip('Awaiting a confirmed device capture','Idle &nbsp;·&nbsp; No active campaign')+
+layout(sec('Device observation','<div class="device">No live frame</div><p class="legend">Frame time and device identity appear with the first capture.</p>')+
+sec('Action log',empty('Waiting for an active campaign')+panel(row('Device','—')+row('Lease','—')+row('Stream','Idle')))+
+sec('Resource status',panel(row('ADB','Discover in Device Lab')+row('Capture backlog','Unavailable')),'wide'))],
+['universe','Application Universe','Follow observed states and check which paths have evidence.',
+strip('Observed state graph','Shape preview &nbsp;·&nbsp; No fixture run selected')+
+layout(sec('State map','<div class="surface path"><div class="node">Start</div><span>→</span><div class="node">Observed state</div><span>→</span><div class="node">Selected path</div></div><p class="legend">Diagram shows the layout. Actual transitions come from the ledger.</p>')+
+sec('Path inspector',panel(row('Fingerprint','Select a recorded state')+row('Observed edges','—')+row('Coverage denominator','Unknown'))+act('Open state evidence'))+
+sec('Searchable state index',table(['State','Transition','Capture'],[['No states loaded','—','—']]),'wide'))],
+['visual','Visual Atelier','Compare approved and observed frames, then inspect the measured geometry.',
+strip('Baseline comparison','No baseline selected')+
+layout(sec('Approved frame',empty('Load an approved baseline'))+sec('Observed frame',empty('Choose a campaign observation'))+sec('Measured geometry',panel(row('Layout rule','Select a rule finding')+row('Node bounds','—')+row('Review state','Pending')))+
+sec('Comparison and review',panel(row('Visual mode','Split / Wipe / Diff')+row('Device and dimensions','Select frames to check compatibility')+row('Approval','Review required for a new baseline')),'wide'),'three')],
+['motion','Motion Microscope','Trace frame delays against measured capture and action times.',
+strip('Frame history unavailable','Perfetto &nbsp;·&nbsp; Select a recorded capture')+
+layout(sec('Frame timeline',empty('No frame samples in this selection')+panel(row('Deadline marks','Awaiting frame data')+row('Input events','Awaiting action data')))+
+sec('Frame inspector',panel(row('Selected sample','—')+row('Device kind','—')+row('Measurement source','—'))+act('Open trace'))+
+sec('Comparison runs',table(['Workload','Device','Comparable frame samples'],[['No comparison loaded','—','—']]),'wide'))],
+['contracts','Contract Studio','Make the expected behavior explicit before a campaign can use it.',
+strip('Contract draft','Unpublished')+
+layout(sec('Journey editor',panel(row('Initial assertion','Exact text')+row('Action','Choose a recorded selector')+row('Expected result','Enter exact text'))+table(['Step','Selector','Assertion'],[['Start','Target application','Initial assertion'],['Next','Pending selection','Pending expected text']])+act('Add step'))+
+sec('Validation and publication',panel(row('Contract version','Draft')+row('Target fixture','Required','hold')+row('Valid assertions','Pending','hold'))+act('Preview contract')+act('Publish revision'))+
+sec('Saved journeys','<p>Published revisions remain fixed when attached to a run.</p>','wide'))],
+['defects','Defect Inbox','Triage the verdict, see its evidence, and preserve reviewer decisions.',
+strip('Triage queue','No campaign selected')+
+layout(sec('Finding index',table(['Finding','Severity','Review state'],[['Select a campaign to list findings','—','—']])+panel(row('Filter','Severity / confidence / review state')))+
+sec('Finding detail',empty('Select a finding')+panel(row('Evidence step','—')+row('Cluster','—')+row('Assignee','—'))+act('Open evidence'))+
+sec('Review history','<p>Assignments, review decisions and undo history appear here.</p>','wide'))],
+['repro','Reproduction Studio','Review the exact path, then qualify whether it repeats.',
+strip('Replay preparation','No source failure selected')+
+layout(sec('Original path',table(['Order','Action','Evidence'],[['No source path loaded','—','—']]))+
+sec('Reduced path',empty('A confirmed repeatable failure is required'))+
+sec('Replay conditions',panel(row('APK digest','Match source')+row('Fixture','Reset before replay')+row('Attempts','Recorded results only'))+act('Export replay bundle'),'wide'),'equal')],
+['repair','Repair Review','Compare the proposed change and the independent verification result.',
+strip('Review required','No candidate selected')+
+layout(sec('Change set',panel(row('Patch','Open a local patch')+row('Changed files','—'))+empty('Select a patch to inspect its actual diff'))+
+sec('Independent evidence',panel(row('Original failing contract','—')+row('Candidate APK digest','—')+row('Regression checks','Pending','hold'))+act('Open verification evidence'))+
+sec('Decision history','<p>Reviewer, submitted evidence, approval and rollback records appear here.</p>','wide'))],
+['device','Device Lab','Manage eligible devices, leases and recovery before a run starts.',
+strip('Device inventory','ADB discovery required')+
+layout(sec('Devices and sessions',table(['Device','Kind','Health','Lease'],[['No inventory loaded','—','Unknown','—']])+act('Refresh inventory'))+
+sec('Selected device',panel(row('Identity','—')+row('ADB state','Unknown')+row('Quarantine','—')+row('Reset impact','Dependent on device kind')))+
+sec('Lab setup',panel(row('ADB','Check toolchain')+row('Emulator','Check toolchain')+row('Physical profiling','Requires qualified device')),'wide'))],
+['rules','Rulebook','Review a rule’s source, scope and exceptions before publication.',
+strip('QA rule library','No rule selected')+
+layout(sec('Rules and revisions',table(['Rule','Severity','Revision','State'],[['Choose a rule or create a draft','—','—','Draft']])+act('New draft'))+
+sec('Rule inspector',panel(row('Scope','No selection')+row('Provenance','—')+row('Confidence','—')+row('Exception owner','—'))+act('Review revision'))+
+sec('Reference example',empty('Select a rule with recorded evidence'),'wide'))],
+['settings','Settings','Control local data collection, accessibility, and optional integrations.',
+strip('Local workspace settings','On-device by default')+
+layout(sec('Evidence and privacy',panel(row('Evidence directory','Local workspace')+row('Retention','Review before deleting')+row('Export redaction','Review sensitive fields')))+
+sec('Display and controls',panel(row('Appearance','System / dark / high contrast')+row('Motion','Follow system preference')+row('Navigation','Keyboard shortcuts')))+
+sec('Optional integrations',panel(row('Model provider','Opt in locally')+row('Credential check','Requires explicit action')+row('Network permissions','Per integration')),'wide'))]
+];
+const nav=document.querySelector('#nav');const main=document.querySelector('#main');
+for(const [id,title] of workspaces){const link=document.createElement('a');link.href='#'+id;link.textContent=title;nav.append(link);}
+function render(){const page=workspaces.find(w=>'#'+w[0]===location.hash)||workspaces[0];for(const link of nav.children){link.toggleAttribute('aria-current',link.hash==='#'+page[0]);if(link.hasAttribute('aria-current'))link.setAttribute('aria-current','page');}main.innerHTML=`<header><div class="meta">Design mockup</div><h1>${page[1]}</h1><p>${page[2]}</p></header>${page[3]}`;document.title=page[1]+' | AEGIS Studio design review';}
+window.addEventListener('hashchange',()=>{render();main.focus()});render();
+</script>
+</html>
