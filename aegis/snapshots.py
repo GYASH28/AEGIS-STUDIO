@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from .adb import inspect_apk,serial_name,BridgeError
 from .engine import RunSpec,_execute
-from .ownership import device_lock
+from .ownership import device_lock, mark_recovery, clear_recovery, recovery_path
 
 NAME=re.compile(r"aegis_[0-9a-f]{32}")
 SCENARIOS={"baseline","background_resume","process_restart"}
@@ -56,7 +56,7 @@ def persist(path,data):
     finally:temp.unlink(missing_ok=True)
 
 def snapshot_campaign(store,bridge,serial,apk,branches,authorized,cancel=None,notify=lambda _:None,
-                      inspector=inspect_apk,runner=_execute):
+                      inspector=inspect_apk,runner=_execute,lock_root=None):
     if not authorized or not re.fullmatch(r"emulator-\d+",serial_name(serial)):
         raise ValueError("Explicit authorization for destructive restores on a dedicated disposable AVD required")
     validate_branches(branches)
@@ -70,7 +70,7 @@ def snapshot_campaign(store,bridge,serial,apk,branches,authorized,cancel=None,no
             "scope":"Sequential guest checkpoint restore; external services, network and host state are not restored."}
     def update(state):
         report["state"]=state;persist(path,report)
-    with device_lock(serial):
+    with device_lock(serial,lock_root):
         bridge.ready(serial)
         if any(r["serial"]==serial and r["state"]=="running" for r in store.runs()):
             raise ValueError("Recover the unfinished run before restoring a checkpoint")
@@ -84,6 +84,7 @@ def snapshot_campaign(store,bridge,serial,apk,branches,authorized,cancel=None,no
         if not identity.get("fingerprint"):raise ValueError("Device build identity unavailable")
         report["device"]=identity
         update("saving")
+        mark_recovery(serial,name,path,lock_root)
         saved=False
         try:
             console(bridge,serial,"save",name);saved=True;update("checkpoint_saved")
@@ -106,8 +107,31 @@ def snapshot_campaign(store,bridge,serial,apk,branches,authorized,cancel=None,no
             update("deleting_checkpoint")
             console(bridge,serial,"delete",name)
             report["cancelled"]=bool(cancel and cancel.is_set());update("completed")
+            clear_recovery(serial,lock_root)
         except Exception as exc:
             report["reason"]=str(exc)[:1000]
             report["checkpoint_may_exist"]=saved or report["state"]=="saving"
             update("recovery_required")
     return report
+
+def acknowledge_reset(store,bridge,serial,confirmed,lock_root=None):
+    """Operator confirms manual reset and removes a quarantine only after verifying the target is absent."""
+    if not confirmed or not re.fullmatch(r"emulator-\d+",serial_name(serial)):
+        raise ValueError("Explicit confirmation of a manually reset disposable emulator is required")
+    with device_lock(serial,lock_root,allow_recovery=True):
+        marker=recovery_path(serial,lock_root)
+        if not marker.is_file():raise ValueError("No outstanding checkpoint quarantine")
+        data=json.loads(marker.read_text(encoding="utf-8"))
+        journal=Path(data["journal"]).resolve()
+        directory=(store.root/"snapshot-campaigns").resolve()
+        if journal.parent!=directory or journal.name!=data["checkpoint"]+".json":
+            raise ValueError("Open the original workspace to acknowledge checkpoint recovery")
+        report=json.loads(journal.read_text(encoding="utf-8"))
+        if report["serial"]!=serial or report["checkpoint"]!=data["checkpoint"]:raise ValueError("Recovery journal mismatch")
+        bridge.ready(serial)
+        if bridge.installed(serial,report["package"]):raise ValueError("Target remains installed; reset emulator manually")
+        if any(r["serial"]==serial and r["state"]=="running" for r in store.runs()):
+            raise ValueError("Unfinished runs require recovery before acknowledgement")
+        report["state"]="recovered";report["recovery_note"]="Operator confirmed manual reset; target absence verified; no automatic checkpoint deletion"
+        persist(journal,report);clear_recovery(serial,lock_root)
+        return report

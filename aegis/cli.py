@@ -14,7 +14,7 @@ from .ownership import device_lock
 from .repair import verify_candidate,check_patch
 from .flows import load_flow
 from .external import capture_perfetto,export_trace,import_junit
-from .snapshots import snapshot_campaign
+from .snapshots import snapshot_campaign, acknowledge_reset
 from .baselines import Baselines
 
 def main(argv=None):
@@ -58,6 +58,9 @@ def main(argv=None):
     p.add_argument("--strategy",choices=["novelty","seeded","local_model"],default="novelty")
     p.add_argument("--local-model",help="Installed local Ollama model; sends sanitized control IDs to loopback only")
     p.add_argument("--authorized-test-device",action="store_true",required=True)
+    p = commands.add_parser("recover-checkpoint")
+    p.add_argument("--serial",required=True)
+    p.add_argument("--confirm-manual-reset",action="store_true",required=True)
     p = commands.add_parser("snapshot-campaign")
     p.add_argument("--serial",required=True)
     p.add_argument("--apk",required=True)
@@ -126,6 +129,8 @@ def main(argv=None):
             run=execute(RunSpec(args.serial,args.package,args.apk,steps,args.seed,
                                 args.authorized_test_device,args.expected_text,args.diagnostics,args.scenario,args.strategy,args.local_model,flow),store,Bridge())
             result=store.report(run)
+        elif args.command=="recover-checkpoint":
+            result=acknowledge_reset(store,Bridge(),args.serial,args.confirm_manual_reset)
         elif args.command=="snapshot-campaign":
             branchfile=Path(args.branches)
             if branchfile.stat().st_size>65536:raise ValueError("Branch manifest too large")
@@ -147,7 +152,7 @@ def main(argv=None):
             result={"bundle":str(export_bundle(store,args.run,args.destination))}
         elif args.command=="recover":
             serial=store.report(args.run)["run"]["serial"]
-            with device_lock(serial):
+            with device_lock(serial,allow_recovery=True):
                 store.finish(args.run,"interrupted","Operator confirmed worker stopped; reset test device before reuse")
             result=store.report(args.run)
         else:
