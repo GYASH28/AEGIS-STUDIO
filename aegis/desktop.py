@@ -9,7 +9,7 @@ from PySide6.QtGui import QPixmap, QFont, QPainter, QColor, QLinearGradient, QPe
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QStackedWidget, QFrame, QComboBox, QLineEdit, QSpinBox, QCheckBox,
     QFileDialog, QListWidget, QListWidgetItem, QPlainTextEdit, QSplitter, QMessageBox,
-    QScrollArea, QGridLayout, QProgressBar, QDialog, QListView, QGraphicsScene, QGraphicsView)
+    QScrollArea, QGridLayout, QProgressBar, QDialog, QListView, QGraphicsScene, QGraphicsView, QSlider, QSizePolicy)
 from .adb import Bridge, inspect_apk, doctor
 from .engine import RunSpec, execute
 from .store import Store
@@ -24,7 +24,13 @@ STYLE = """
 QWidget { background: #0c1020; color: #e8eafa; font-family: 'Segoe UI'; font-size: 13px; }
 QMainWindow { background: #0c1020; }
 QFrame#rail { background:#101422; border-right:1px solid #25283d; }
-QFrame#panel { background:#141a2b; border:1px solid #30364d; border-radius:12px; }
+QFrame#panel { background:#141a2b; border:1px solid #2c3248; border-radius:12px; }
+QLabel#capture { background:#090d17; border:1px solid #242b40; border-radius:8px; }
+QScrollBar:vertical { background:#101422; width:8px; margin:0; }
+QScrollBar::handle:vertical { background:#414760; border-radius:4px; min-height:28px; }
+QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical { height:0; }
+QSlider::groove:horizontal { height:4px; background:#343952; border-radius:2px; }
+QSlider::handle:horizontal { background:#b29aff; width:13px; margin:-5px 0; border-radius:6px; }
 QLabel { background:transparent; }
 QLabel#muted { color:#a4abc5; font-size:12px; }
 QLabel#eyebrow { color:#a99aff; font-size:11px; font-weight:600; }
@@ -62,6 +68,45 @@ def label(text="", name=None):
     w.setWordWrap(True)
     if name: w.setObjectName(name)
     return w
+
+class CaptureViewport(QLabel):
+    def __init__(self,text):
+        super().__init__(text);self.original=None
+        self.setObjectName("capture");self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setWordWrap(True);self.setMinimumSize(140,120)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Ignored)
+        self.setAccessibleName(text)
+    def set_capture(self,image):
+        self.original=image
+        self.rescale()
+    def rescale(self):
+        if self.original is not None:
+            super().setPixmap(self.original.scaled(max(1,self.width()-20),max(1,self.height()-20),
+                Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
+    def clear(self):
+        self.original=None;super().clear()
+    def resizeEvent(self,event):
+        super().resizeEvent(event);self.rescale()
+
+class RunHistoryStrip(QWidget):
+    def __init__(self):
+        super().__init__();self.runs=[];self.setMinimumHeight(85)
+    def set_runs(self,runs):
+        self.runs=list(reversed(runs[:24]));self.setAccessibleName("Recent campaign outcomes: "+", ".join(r["state"] for r in self.runs));self.update()
+    def paintEvent(self,event):
+        p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w,h=self.width(),self.height()
+        p.fillRect(self.rect(),QColor("#101626"))
+        p.setPen(QColor("#a4abc5"));p.setFont(QFont("Segoe UI",9));p.drawText(10,17,"RECENT CAMPAIGN OUTCOMES")
+        colors={"observed":"#64caba","failed":"#f08096","running":"#a38af8"}
+        if self.runs:
+            bw=min(26,max(2,(w-22)/len(self.runs)-4))
+            for i,r in enumerate(self.runs):
+                x=11+i*(bw+4);p.setBrush(QColor(colors.get(r["state"],"#c6a171")));p.setPen(Qt.PenStyle.NoPen)
+                p.drawRoundedRect(QRectF(x,32,bw,30),4,4)
+            p.setPen(QColor("#a4abc5"));p.drawText(10,h-7,"Oldest → newest / teal observed · coral failed · amber unresolved")
+        else:p.drawText(10,49,"No recorded campaigns")
+        p.end()
 
 def panel(title=None):
     f=QFrame();f.setObjectName("panel")
@@ -276,6 +321,7 @@ class Studio(QMainWindow):
         for t in ("Campaigns","Observed","Failed","Unresolved"):
             col=QVBoxLayout();col.addWidget(label(t,"muted"));v=label("—","metric");col.addWidget(v);self.metrics.append(v);row.addLayout(col,1)
         pl.addLayout(row)
+        self.run_strip=RunHistoryStrip();pl.addWidget(self.run_strip)
         self.history_empty=label("No campaigns recorded. Start by connecting a dedicated emulator and selecting an Android package.","muted")
         pl.addWidget(self.history_empty)
         self.history=QListWidget();self.history.itemDoubleClicked.connect(self.open_history);pl.addWidget(self.history,1)
@@ -327,7 +373,7 @@ class Studio(QMainWindow):
         l=self.page("Live Laboratory","Actual worker events and captured device evidence")
         split=QSplitter(Qt.Orientation.Horizontal)
         p,pl=panel("Device observation")
-        self.live_shot=label("Waiting for a captured screenshot","muted");self.live_shot.setAlignment(Qt.AlignmentFlag.AlignCenter);self.live_shot.setMinimumSize(200,300);pl.addWidget(self.live_shot,1)
+        self.live_shot=CaptureViewport("Waiting for a captured screenshot");self.live_shot.setAlignment(Qt.AlignmentFlag.AlignCenter);self.live_shot.setMinimumSize(200,300);pl.addWidget(self.live_shot,1)
         split.addWidget(p)
         p,pl=panel("Execution stream")
         self.live_status=label("Idle","section");pl.addWidget(self.live_status)
@@ -343,7 +389,7 @@ class Studio(QMainWindow):
         self.evidence_path=QListWidget();self.evidence_path.itemClicked.connect(lambda item:self.timeline.setCurrentRow(item.data(Qt.ItemDataRole.UserRole)))
         pl.addWidget(self.evidence_path,1);pl.addWidget(label("Select an observed state to focus its evidence.","muted"));split.addWidget(p)
         p,pl=panel("Device replay")
-        self.shot=label("No evidence selected","muted");self.shot.setAlignment(Qt.AlignmentFlag.AlignCenter);self.shot.setMinimumSize(170,220);pl.addWidget(self.shot,1);split.addWidget(p)
+        self.shot=CaptureViewport("No evidence selected");self.shot.setAlignment(Qt.AlignmentFlag.AlignCenter);self.shot.setMinimumSize(170,220);pl.addWidget(self.shot,1);split.addWidget(p)
         p,pl=panel("Evidence inspector")
         self.inspector=QPlainTextEdit();self.inspector.setReadOnly(True);pl.addWidget(self.inspector,1)
         pl.addWidget(button("Export report JSON",self.export));pl.addWidget(button("Export evidence bundle",self.export_bundle));split.addWidget(p)
@@ -388,8 +434,8 @@ class Studio(QMainWindow):
         row.addWidget(label("Baseline"));row.addWidget(self.visual_a,1);row.addWidget(label("Compare"));row.addWidget(self.visual_b,1)
         row.addWidget(button("Compare captures",self.compare_visual,True));pl.addLayout(row)
         shots=QHBoxLayout()
-        self.visual_left=label("No baseline capture","muted");self.visual_right=label("No comparison capture","muted")
-        for name,shot in (("BASELINE",self.visual_left),("COMPARISON",self.visual_right)):
+        self.visual_left=CaptureViewport("No baseline capture");self.visual_right=CaptureViewport("No comparison capture");self.visual_mask=CaptureViewport("Run comparison to generate mask")
+        for name,shot in (("BASELINE",self.visual_left),("COMPARISON",self.visual_right),("PIXEL MASK",self.visual_mask)):
             box,bl=panel(name);shot.setAlignment(Qt.AlignmentFlag.AlignCenter);shot.setMinimumHeight(180);bl.addWidget(shot,1);shots.addWidget(box,1)
         pl.addLayout(shots,1)
         self.diff_status=label("Pixel differences alone do not establish a defect.","muted");pl.addWidget(self.diff_status)
@@ -400,8 +446,10 @@ class Studio(QMainWindow):
         if not a or not b:return
         self.show_image(self.visual_left,a);self.show_image(self.visual_right,b)
         def done(result):
-            self.diff_status.setText(f'{result["changed"]:,} of {result["pixels"]:,} pixels changed ({result["percentage"]:.4f}%). Same-size exact comparison; not a design verdict.')
-        self.task(lambda cancel,emit:compare_png(self.store.get(a),self.store.get(b)),done)
+            pix=QPixmap()
+            if pix.loadFromData(result["mask_png"]):self.visual_mask.set_capture(pix)
+            self.diff_status.setText(f'{result["changed"]:,} / {result["pixels"]:,} pixels changed ({result["percentage"]:.4f}%). Pink = changed pixel; not a design verdict.')
+        self.task(lambda cancel,emit:compare_png(self.store.get(a),self.store.get(b),include_mask=True),done)
 
     def build_motion(self):
         l=self.page("Motion Microscope","Actual optional HWUI frame history and memory measurements")
@@ -535,7 +583,7 @@ class Studio(QMainWindow):
     def update_investigation_views(self):
         captures=[e["payload"] for e in self.observations if e["kind"]=="observation"]
         self.visual_a.clear();self.visual_b.clear()
-        self.visual_left.clear();self.visual_left.setText("No baseline capture");self.visual_right.clear();self.visual_right.setText("No comparison capture")
+        self.visual_left.clear();self.visual_left.setText("No baseline capture");self.visual_right.clear();self.visual_right.setText("No comparison capture");self.visual_mask.clear();self.visual_mask.setText("Run comparison to generate mask")
         self.diff_status.setText("Pixel differences alone do not establish a defect.")
         for cap in captures:
             for control in (self.visual_a,self.visual_b):control.addItem("Step "+str(cap["step"]),cap["screenshot"])
@@ -648,8 +696,8 @@ class Studio(QMainWindow):
         try:
             data=self.store.get(digest);image=QPixmap()
             if not image.loadFromData(data):raise ValueError("Unreadable image")
-            target.setPixmap(image.scaled(max(1,target.width()-8),max(1,target.height()-8),
-                                          Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
+            if isinstance(target,CaptureViewport):target.set_capture(image)
+            else:target.setPixmap(image.scaled(max(1,target.width()-8),max(1,target.height()-8),Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
         except Exception as exc:
             target.clear();target.setText("Evidence unavailable: "+str(exc))
 
@@ -658,6 +706,7 @@ class Studio(QMainWindow):
         values=[len(runs),sum(r["state"]=="observed" for r in runs),sum(r["state"]=="failed" for r in runs),
                 sum(r["state"] in ("inconclusive","running","interrupted","cancelled") for r in runs)]
         for w,v in zip(self.metrics,values):w.setText(str(v))
+        self.run_strip.set_runs(runs)
         self.history.clear();self.history_empty.setVisible(not runs);self.open_btn.setEnabled(bool(runs));self.run_select.blockSignals(True);self.run_select.clear()
         for r in runs:
             desc=r["package"]+"    /    "+r["state"].upper()+"    /    "+r["id"][:8]
@@ -722,7 +771,7 @@ class Studio(QMainWindow):
             r=self.store.report(self.selected_run)
             self.release_detail.setText("Selected campaign: "+r["run"]["state"]+" • evidence integrity: "+
                                         ("verified" if r["evidence_integrity"] else "failed")+
-                                        ". Unverified domains prevent certification.")
+                                        " • ledger "+r.get("ledger_integrity","unsealed")+". Unverified domains prevent certification.")
 
     def export(self):
         if not self.selected_run:return

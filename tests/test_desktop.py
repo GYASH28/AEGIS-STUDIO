@@ -23,6 +23,7 @@ class DesktopSmoke(unittest.TestCase):
                 self.assertEqual(win.stack.currentIndex(),win.pages[name])
                 out=Path("build/ui-verification");out.mkdir(parents=True,exist_ok=True)
                 self.assertTrue(win.grab().save(str(out/(name.lower().replace(" ","-")+".png"))))
+            self.assertEqual(len(win.pages),15)
             self.assertEqual(win.release_state.text(),"NOT CERTIFIED")
             self.assertEqual(win.metrics[0].text(),"0")
             win.close()
