@@ -9,7 +9,7 @@ from PySide6.QtGui import QPixmap, QFont, QPainter, QColor, QLinearGradient, QPe
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QStackedWidget, QFrame, QComboBox, QLineEdit, QSpinBox, QCheckBox,
     QFileDialog, QListWidget, QListWidgetItem, QPlainTextEdit, QSplitter, QMessageBox,
-    QScrollArea, QGridLayout, QProgressBar, QDialog, QListView, QGraphicsScene, QGraphicsView, QSlider, QSizePolicy)
+    QScrollArea, QGridLayout, QProgressBar, QDialog, QListView, QGraphicsScene, QGraphicsView, QSlider, QSizePolicy, QInputDialog)
 from .adb import Bridge, inspect_apk, doctor
 from .engine import RunSpec, execute
 from .store import Store
@@ -21,6 +21,8 @@ from .security import audit
 from .repair import verify_candidate,check_patch
 from .flows import load_flow
 from .external import capture_perfetto,export_trace,import_junit
+from .baselines import Baselines
+from .snapshots import snapshot_campaign
 
 STYLE = """
 QWidget { background: #0c1020; color: #e8eafa; font-family: 'Segoe UI'; font-size: 13px; }
@@ -378,7 +380,7 @@ class Studio(QMainWindow):
         p,pl=panel("03   Review and authorize")
         self.consent=QCheckBox("I authorize testing on a dedicated test device with synthetic data.");pl.addWidget(self.consent)
         row=QHBoxLayout();row.addWidget(label("All evidence stays local. Device isolation is an operator prerequisite.","muted"),1)
-        self.start_btn=button("Start campaign  →",self.start,True);row.addWidget(self.start_btn);pl.addLayout(row);l.addWidget(p)
+        self.start_btn=button("Start campaign  →",self.start,True);row.addWidget(button("Snapshot branches",self.start_snapshot_campaign));row.addWidget(self.start_btn);pl.addLayout(row);l.addWidget(p)
 
     def build_live(self):
         l=self.page("Live Laboratory","Actual worker events and captured device evidence")
@@ -464,6 +466,8 @@ class Studio(QMainWindow):
         row=QHBoxLayout();self.visual_a=QComboBox();self.visual_b=QComboBox()
         row.addWidget(label("Baseline"));row.addWidget(self.visual_a,1);row.addWidget(label("Compare"));row.addWidget(self.visual_b,1)
         row.addWidget(button("Compare captures",self.compare_visual,True));pl.addLayout(row)
+        row=QHBoxLayout();self.baseline_pick=QComboBox();row.addWidget(label("Approved baseline"));row.addWidget(self.baseline_pick,1)
+        row.addWidget(button("Approve selected capture",self.approve_baseline));row.addWidget(button("Compare against approved",self.compare_baseline,True));pl.addLayout(row)
         shots=QHBoxLayout()
         self.visual_left=CaptureViewport("No baseline capture");self.visual_right=CaptureViewport("No comparison capture");self.visual_mask=CaptureViewport("Run comparison to generate mask")
         for name,shot in (("BASELINE",self.visual_left),("COMPARISON",self.visual_right),("PIXEL MASK",self.visual_mask)):
@@ -471,6 +475,38 @@ class Studio(QMainWindow):
         pl.addLayout(shots,1)
         self.diff_status=label("Pixel differences alone do not establish a defect.","muted");pl.addWidget(self.diff_status)
         l.addWidget(p,1)
+
+    def refresh_baselines(self):
+        previous=self.baseline_pick.currentData()
+        self.baseline_pick.clear()
+        for item in Baselines(self.store).list():
+            self.baseline_pick.addItem(item["name"]+" / r"+str(item["revision"]),(item["name"],item["revision"]))
+        index=self.baseline_pick.findData(previous)
+        if index>=0:self.baseline_pick.setCurrentIndex(index)
+
+    def approve_baseline(self):
+        if not self.selected_run or self.visual_a.currentIndex()<0:return
+        name,ok=QInputDialog.getText(self,"Approve reference capture","Name this visual contract")
+        if not ok or not name.strip():return
+        threshold,ok=QInputDialog.getDouble(self,"Comparison threshold","Maximum changed pixels (%); dynamic content is included",0,0,100,4)
+        if not ok:return
+        if QMessageBox.question(self,"Confirm approval","Approve this observed capture as a new immutable baseline revision?")!=QMessageBox.StandardButton.Yes:return
+        source=self.selected_run;step=self.visual_a.currentIndex()
+        def done(result):
+            self.refresh_baselines();self.diff_status.setText("Approved "+result["name"]+" / revision "+str(result["revision"]))
+        self.task(lambda cancel,emit:Baselines(self.store).approve(name,source,step,threshold,True),done)
+
+    def compare_baseline(self):
+        key=self.baseline_pick.currentData()
+        if not key or not self.selected_run or self.visual_b.currentIndex()<0:return
+        source=self.selected_run;step=self.visual_b.currentIndex()
+        def done(result):
+            if self.selected_run!=source:return
+            self.show_image(self.visual_left,result["baseline"]["screenshot"])
+            self.show_image(self.visual_right,result["candidate"]["screenshot"])
+            self.show_image(self.visual_mask,result["mask"])
+            self.diff_status.setText(result["outcome"].upper()+" / "+str(result["stats"]["percentage"])+"% changed; approved threshold "+str(result["baseline"]["threshold"])+"%")
+        self.task(lambda cancel,emit:Baselines(self.store).compare(key[0],key[1],source,step),done)
 
     def compare_visual(self):
         a=self.visual_a.currentData();b=self.visual_b.currentData()
@@ -631,7 +667,7 @@ class Studio(QMainWindow):
 
     def update_investigation_views(self):
         captures=[e["payload"] for e in self.observations if e["kind"]=="observation"]
-        self.visual_a.clear();self.visual_b.clear()
+        self.visual_a.clear();self.visual_b.clear();self.refresh_baselines()
         self.visual_left.clear();self.visual_left.setText("No baseline capture");self.visual_right.clear();self.visual_right.setText("No comparison capture");self.visual_mask.clear();self.visual_mask.setText("Run comparison to generate mask")
         self.diff_status.setText("Pixel differences alone do not establish a defect.")
         for cap in captures:
@@ -723,6 +759,25 @@ class Studio(QMainWindow):
         if not path:return
         def done(pkg):self.apk.setText(path);self.package.setText(pkg)
         self.task(lambda cancel,emit:inspect_apk(path),done)
+
+    def start_snapshot_campaign(self):
+        if self.worker and self.worker.isRunning():return
+        serial=self.device_select.currentData();apk=self.apk.text()
+        if not serial or not apk:
+            QMessageBox.warning(self,"Choose target","Select a dedicated emulator and fresh-install APK.");return
+        path,_=QFileDialog.getOpenFileName(self,"Choose snapshot branch manifest","","JSON (*.json)")
+        if not path:return
+        if QMessageBox.question(self,"Destructive AVD restoration","Use only a disposable emulator. Guest settings and data will be restored to a checkpoint repeatedly. Confirm the target is absent, no personal data is present, and you authorize restoration?")!=QMessageBox.StandardButton.Yes:return
+        try:
+            manifest=Path(path)
+            if manifest.stat().st_size>65536:raise ValueError("Branch manifest too large")
+            branches=json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError,ValueError) as exc:QMessageBox.warning(self,"Invalid branches",str(exc));return
+        self.live_log.clear();self.live_status.setText("Checkpoint campaign");self.cancel_btn.setEnabled(True);self.go("Live Laboratory")
+        def done(result):
+            self.refresh();self.live_status.setText(result["state"].upper())
+            self.live_log.appendPlainText(json.dumps(result,indent=2))
+        self.task(lambda cancel,emit:snapshot_campaign(self.store,self.bridge,serial,apk,branches,True,cancel,emit),done)
 
     def choose_flow(self):
         path,_=QFileDialog.getOpenFileName(self,"Choose authored UI contract","","JSON (*.json)")

@@ -15,6 +15,7 @@ from .repair import verify_candidate,check_patch
 from .flows import load_flow
 from .external import capture_perfetto,export_trace,import_junit
 from .snapshots import snapshot_campaign
+from .baselines import Baselines
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="aegis")
@@ -23,6 +24,12 @@ def main(argv=None):
     commands.add_parser("devices")
     commands.add_parser("doctor")
     commands.add_parser("runs")
+    commands.add_parser("baselines")
+    p=commands.add_parser("approve-baseline")
+    p.add_argument("name");p.add_argument("run");p.add_argument("--step",type=int,required=True);p.add_argument("--threshold",type=float,default=0)
+    p.add_argument("--approve",action="store_true",required=True)
+    p=commands.add_parser("compare-baseline")
+    p.add_argument("name");p.add_argument("revision",type=int);p.add_argument("run");p.add_argument("--step",type=int,required=True)
     p = commands.add_parser("import-junit")
     p.add_argument("report_file")
     p = commands.add_parser("trace")
@@ -90,6 +97,12 @@ def main(argv=None):
             result=[asdict(d) for d in Bridge().devices()]
         elif args.command=="doctor":
             result=doctor()
+        elif args.command=="baselines":
+            result=Baselines(store).list()
+        elif args.command=="approve-baseline":
+            result=Baselines(store).approve(args.name,args.run,args.step,args.threshold,args.approve)
+        elif args.command=="compare-baseline":
+            result=Baselines(store).compare(args.name,args.revision,args.run,args.step)
         elif args.command=="import-junit":
             result=import_junit(store,args.report_file)
         elif args.command=="trace":
@@ -142,6 +155,7 @@ def main(argv=None):
         print(json.dumps(result,indent=2))
         if args.command in ("run","replay","trace") and result["run"]["state"]!="observed":
             return 2
+        if args.command=="compare-baseline" and result["outcome"]!="within_threshold":return 2
         if args.command=="verify-repair" and result["outcome"]!="verified_for_contract":return 2
         if args.command=="check-patch" and result["status"]!="applicable":return 2
         if args.command=="snapshot-campaign" and (result["state"]!="completed" or any(b["status"]!="observed" or b.get("verdicts")!=["pass"] for b in result["branches"])):return 2

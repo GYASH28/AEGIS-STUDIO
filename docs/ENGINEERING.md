@@ -55,3 +55,6 @@ Perfetto capture uses the Android SDK bridge and the built-in Perfetto CLI (http
 
 ### Sequential checkpoint branching
 Uses the documented Android emulator console (https://developer.android.com/studio/run/emulator-console) and AVD snapshots (https://developer.android.com/studio/run/emulator-snapshots). Holds the same host lock across snapshot operations and branch runs. Journals progress via atomic replace, requires an initially absent target, verifies restored API/fingerprint and absence before each branch, and stops on any restore error. Same-AVD guest restoration is not distributed snapshot isolation, network isolation, or external-service rollback. A separate CI job exercises actual snapshots; support depends on emulator version and graphics configuration.
+
+### Versioned visual contracts
+Human-approved baseline revisions and candidate comparison records persist in SQLite. A source must have intact evidence, a sealed event chain and a known APK digest. Comparisons require the same package, step and device API/model/fingerprint and image dimensions. Exact pixel changes beyond the approved threshold require review; no semantic UI correctness claim. Mask evidence remains content-addressed. Cross-build dynamic text and status bar changes can legitimately trigger review.
