@@ -47,3 +47,5 @@ Exploration supports seeded and cross-state novelty strategies, plus an explicit
 New campaigns record an event hash chain and use host/user-level advisory device locks across separate workspaces. Offline verification rejects inconsistent new chains. Legacy runs are explicitly unsealed. Neither hashes nor advisory locks provide OS-level isolation or publisher authenticity.
 
 Repair review: `aegis check-patch REPO PATCH` checks text patch applicability without applying it. `aegis verify-repair FAILURE_RUN --serial emulator-5554 --apk corrected.apk --authorized-test-device` independently tests a different candidate APK against an original explicit-contract failure on a matched route. The package must be absent and the emulator build must match. A verified result applies only to that contract, not all regressions.
+
+The desktop supports synchronized run selection, event-sequence playback, graph navigation and changed-pixel masks. This is a functional native workspace, not a pixel-exact copy of the earlier cinematic concept.

@@ -17,3 +17,5 @@ Evaluate against the approved references at 1440x900 and 1920x1080; keyboard-onl
 Iteration 2 replaces the generic launchpad with an original layered landscape, asymmetric real-data composition and an unverified release dossier. Evidence Theater uses a journey index, replay viewport, inspector and horizontal event timeline; Application Universe includes a graphical observed-state map and equivalent text list. Ctrl+K opens real workspace search. CI captures both empty state and real fixture-backed native views. No reference screenshot is used as a static UI background.
 
 Iteration 3: real run-history strip, resize-aware device viewport and a three-way screenshot comparison with exact changed-pixel mask. The mask is not an aesthetic judgment. Screenshot baselines are not yet approved/versioned across builds.
+
+Iteration 4: split-view campaign composer, global campaign context, keyboard activation of observed paths, event playback and scrubbing, graph pan/zoom/fit. Playback is recorded event sequence, not continuous video. UI verification exercises selection and playback controls.

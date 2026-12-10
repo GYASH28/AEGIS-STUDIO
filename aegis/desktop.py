@@ -273,6 +273,7 @@ class Studio(QMainWindow):
         layout.addWidget(rail)
         content=QWidget();c=QVBoxLayout(content);c.setContentsMargins(26,20,26,20);c.setSpacing(16)
         top=QHBoxLayout();top.addWidget(label("AEGIS  /  LOCAL WORKSPACE","eyebrow"),1);top.addWidget(button("Search workspaces     Ctrl+K",self.command_palette));top.addStretch()
+        self.global_run=QComboBox();self.global_run.setMinimumWidth(160);self.global_run.setMaximumWidth(280);self.global_run.setAccessibleName("Selected campaign for all workspaces");self.global_run.currentIndexChanged.connect(self.global_run_changed);top.addWidget(self.global_run)
         top.addWidget(button("Refresh",self.refresh));top.addWidget(button("New campaign",lambda:self.go("Run Builder"),True));c.addLayout(top)
         c.addWidget(self.stack,1);layout.addWidget(content,1)
         self.pages={}
@@ -303,6 +304,7 @@ class Studio(QMainWindow):
         return l
 
     def go(self,name):
+        if hasattr(self,"play_timer") and name!="Evidence Theater":self.stop_playback()
         self.stack.setCurrentIndex(self.pages[name])
         for n,b in self.nav.items():b.setChecked(n==name)
         if name=="Evidence Theater" or name=="Application Universe":self.load_selected()
@@ -342,32 +344,37 @@ class Studio(QMainWindow):
         columns.addLayout(right,35);l.addLayout(columns,1)
 
     def build_builder(self):
-        l=self.page("Run Builder","Configure an authorized, bounded Android campaign")
+        l=self.page("Run Builder","Design a bounded, authorized campaign before execution")
+        split=QSplitter(Qt.Orientation.Horizontal)
         p,pl=panel("01   Target and environment")
-        self.device_select=QComboBox();pl.addWidget(label("Connected test device"));pl.addWidget(self.device_select)
+        self.device_select=QComboBox();pl.addWidget(label("Connected test device","eyebrow"));pl.addWidget(self.device_select)
         pl.addWidget(button("Discover devices",self.discover))
         self.apk=QLineEdit();self.apk.setReadOnly(True);self.apk.setPlaceholderText("Optional fresh-install APK")
-        row=QHBoxLayout();row.addWidget(self.apk,1);row.addWidget(button("Choose APK",self.choose_apk));row.addWidget(button("Clear",self.apk.clear));pl.addLayout(row)
-        self.package=QLineEdit();self.package.setPlaceholderText("com.example.app");pl.addWidget(label("Package identity"));pl.addWidget(self.package)
-        l.addWidget(p)
+        pl.addWidget(label("Build artifact","eyebrow"));pl.addWidget(self.apk)
+        row=QHBoxLayout();row.addWidget(button("Choose APK",self.choose_apk,True),1);row.addWidget(button("Clear",self.apk.clear));pl.addLayout(row)
+        self.package=QLineEdit();self.package.setPlaceholderText("com.example.app");pl.addWidget(label("Package identity","eyebrow"));pl.addWidget(self.package)
+        pl.addStretch();pl.addWidget(label("Fresh install refuses existing packages. Automated taps are restricted to disposable emulators.","muted"))
+        split.addWidget(p)
         p,pl=panel("02   Exploration policy")
         self.steps=QSpinBox();self.steps.setRange(0,25);self.steps.setValue(0)
         self.seed=QSpinBox();self.seed.setRange(0,2147483647);self.seed.setValue(42)
-        grid=QGridLayout();grid.addWidget(label("Action budget (0 = smoke only)"),0,0);grid.addWidget(self.steps,0,1);grid.addWidget(label("Deterministic seed"),1,0);grid.addWidget(self.seed,1,1);pl.addLayout(grid)
-        self.expected=QLineEdit();self.expected.setMaxLength(256);self.expected.setPlaceholderText("Optional exact text after final requested step")
-        pl.addWidget(label("Explicit functional assertion"));pl.addWidget(self.expected)
         self.scenario=QComboBox();self.scenario.addItems(["baseline","background_resume","process_restart"])
-        self.strategy=QComboBox();self.strategy.addItems(["novelty","seeded","local_model"]);self.model_name=QLineEdit();self.model_name.setPlaceholderText("Installed local Ollama model (optional)")
+        self.strategy=QComboBox();self.strategy.addItems(["novelty","seeded","local_model"])
+        self.model_name=QLineEdit();self.model_name.setPlaceholderText("Installed local model")
         self.model_name.setEnabled(False);self.strategy.currentTextChanged.connect(lambda s:self.model_name.setEnabled(s=="local_model"))
-        grid.addWidget(label("Lifecycle scenario"),2,0);grid.addWidget(self.scenario,2,1)
-        grid.addWidget(label("Exploration strategy"),3,0);grid.addWidget(self.strategy,3,1)
-        grid.addWidget(label("Local model / resource IDs only"),4,0);grid.addWidget(self.model_name,4,1)
+        grid=QGridLayout()
+        for i,(name,control) in enumerate([("Action budget",self.steps),("Deterministic seed",self.seed),("Lifecycle scenario",self.scenario),("Exploration strategy",self.strategy),("Optional local model",self.model_name)]):
+            grid.addWidget(label(name),i,0);grid.addWidget(control,i,1)
+        pl.addLayout(grid)
+        self.expected=QLineEdit();self.expected.setMaxLength(256);self.expected.setPlaceholderText("Exact text after final step (optional)")
+        pl.addWidget(label("Explicit functional contract","eyebrow"));pl.addWidget(self.expected)
         self.diagnostics=QCheckBox("Collect frame history, memory and accessibility screening");self.diagnostics.setChecked(True);pl.addWidget(self.diagnostics)
-        self.consent=QCheckBox("I authorize testing on a dedicated test device with synthetic data.")
-        pl.addWidget(self.consent)
-        pl.addWidget(label("Automated taps are emulator-only. Fresh install refuses existing packages. Device isolation is your responsibility. Captures remain local.","muted"))
-        self.start_btn=button("Start campaign  →",self.start,True);pl.addWidget(self.start_btn)
-        l.addWidget(p);l.addStretch()
+        pl.addStretch();pl.addWidget(label("Local model receives sanitized control identifiers only; if unavailable, novelty exploration continues.","muted"));split.addWidget(p)
+        split.setSizes([430,600]);l.addWidget(split,1)
+        p,pl=panel("03   Review and authorize")
+        self.consent=QCheckBox("I authorize testing on a dedicated test device with synthetic data.");pl.addWidget(self.consent)
+        row=QHBoxLayout();row.addWidget(label("All evidence stays local. Device isolation is an operator prerequisite.","muted"),1)
+        self.start_btn=button("Start campaign  →",self.start,True);row.addWidget(self.start_btn);pl.addLayout(row);l.addWidget(p)
 
     def build_live(self):
         l=self.page("Live Laboratory","Actual worker events and captured device evidence")
@@ -386,7 +393,7 @@ class Studio(QMainWindow):
         self.run_select=QComboBox();self.run_select.currentIndexChanged.connect(self.run_changed);l.addWidget(self.run_select)
         split=QSplitter(Qt.Orientation.Horizontal)
         p,pl=panel("Observed journey")
-        self.evidence_path=QListWidget();self.evidence_path.itemClicked.connect(lambda item:self.timeline.setCurrentRow(item.data(Qt.ItemDataRole.UserRole)))
+        self.evidence_path=QListWidget();self.evidence_path.itemClicked.connect(lambda item:self.timeline.setCurrentRow(item.data(Qt.ItemDataRole.UserRole)));self.evidence_path.itemActivated.connect(lambda item:self.timeline.setCurrentRow(item.data(Qt.ItemDataRole.UserRole)))
         pl.addWidget(self.evidence_path,1);pl.addWidget(label("Select an observed state to focus its evidence.","muted"));split.addWidget(p)
         p,pl=panel("Device replay")
         self.shot=CaptureViewport("No evidence selected");self.shot.setAlignment(Qt.AlignmentFlag.AlignCenter);self.shot.setMinimumSize(170,220);pl.addWidget(self.shot,1);split.addWidget(p)
@@ -398,12 +405,32 @@ class Studio(QMainWindow):
         self.timeline=QListWidget();self.timeline.setFlow(QListView.Flow.LeftToRight)
         self.timeline.setWrapping(False);self.timeline.setHorizontalScrollMode(QListView.ScrollMode.ScrollPerPixel)
         self.timeline.setFixedHeight(78);self.timeline.currentRowChanged.connect(self.select_event)
+        self.play_timer=QTimer(self);self.play_timer.setInterval(850);self.play_timer.timeout.connect(self.advance_playback)
+        controls=QHBoxLayout();self.play_btn=button("Play sequence",self.toggle_playback);controls.addWidget(self.play_btn)
+        controls.addWidget(button("Previous",lambda:self.step_event(-1)));controls.addWidget(button("Next",lambda:self.step_event(1)))
+        self.timeline_slider=QSlider(Qt.Orientation.Horizontal);self.timeline_slider.setRange(0,0);self.timeline_slider.setAccessibleName("Event sequence position");self.timeline_slider.valueChanged.connect(self.timeline.setCurrentRow);controls.addWidget(self.timeline_slider,1)
+        self.event_position=label("0 / 0","muted");controls.addWidget(self.event_position);pl.addLayout(controls)
         pl.addWidget(self.timeline);l.addWidget(p)
+
+    def step_event(self,delta):
+        if self.timeline.count():self.timeline.setCurrentRow(max(0,min(self.timeline.count()-1,self.timeline.currentRow()+delta)))
+    def toggle_playback(self):
+        if self.play_timer.isActive():self.stop_playback();return
+        if not self.timeline.count():return
+        if self.timeline.currentRow()>=self.timeline.count()-1:self.timeline.setCurrentRow(0)
+        self.play_btn.setText("Pause sequence");self.play_timer.start()
+    def stop_playback(self):
+        self.play_timer.stop();self.play_btn.setText("Play sequence")
+    def advance_playback(self):
+        if self.timeline.currentRow()>=self.timeline.count()-1:self.stop_playback()
+        else:self.step_event(1)
 
     def build_graph(self):
         l=self.page("Application Universe","Explore observed transitions without claiming full application coverage")
         split=QSplitter(Qt.Orientation.Horizontal);p,pl=panel("State map")
-        self.graph_canvas=StateCanvas();pl.addWidget(self.graph_canvas,1);split.addWidget(p)
+        self.graph_canvas=StateCanvas();self.graph_canvas.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        tools=QHBoxLayout();tools.addWidget(button("Zoom +",lambda:self.graph_canvas.scale(1.2,1.2)));tools.addWidget(button("Zoom −",lambda:self.graph_canvas.scale(1/1.2,1/1.2)));tools.addWidget(button("Fit map",lambda:self.graph_canvas.fitInView(self.graph_canvas.sceneRect(),Qt.AspectRatioMode.KeepAspectRatio)));tools.addStretch();pl.addLayout(tools)
+        pl.addWidget(self.graph_canvas,1);split.addWidget(p)
         p,pl=panel("Path index");self.graph=QListWidget();pl.addWidget(self.graph,1)
         self.graph_note=label("No observations yet.","muted");pl.addWidget(self.graph_note);split.addWidget(p)
         split.setSizes([720,300]);l.addWidget(split,1)
@@ -707,16 +734,18 @@ class Studio(QMainWindow):
                 sum(r["state"] in ("inconclusive","running","interrupted","cancelled") for r in runs)]
         for w,v in zip(self.metrics,values):w.setText(str(v))
         self.run_strip.set_runs(runs)
+        self.global_run.blockSignals(True);self.global_run.clear()
         self.history.clear();self.history_empty.setVisible(not runs);self.open_btn.setEnabled(bool(runs));self.run_select.blockSignals(True);self.run_select.clear()
         for r in runs:
             desc=r["package"]+"    /    "+r["state"].upper()+"    /    "+r["id"][:8]
             item=QListWidgetItem(desc);item.setData(Qt.ItemDataRole.UserRole,r["id"]);self.history.addItem(item)
-            self.run_select.addItem(desc,r["id"])
+            self.run_select.addItem(desc,r["id"]);self.global_run.addItem(desc,r["id"])
         if self.selected_run:
             i=self.run_select.findData(self.selected_run)
             if i>=0:self.run_select.setCurrentIndex(i)
         self.run_select.blockSignals(False)
         self.selected_run=self.run_select.currentData()
+        self.global_run.setCurrentIndex(self.global_run.findData(self.selected_run));self.global_run.blockSignals(False)
         if self.history.count():self.history.setCurrentRow(0)
         self.update_release()
 
@@ -727,10 +756,15 @@ class Studio(QMainWindow):
             self.run_select.setCurrentIndex(self.run_select.findData(self.selected_run))
             self.go("Evidence Theater")
 
+    def global_run_changed(self,*args):
+        rid=self.global_run.currentData()
+        if rid and hasattr(self,"run_select"):self.run_select.setCurrentIndex(self.run_select.findData(rid))
+
     def run_changed(self,*args):
-        self.selected_run=self.run_select.currentData();self.load_selected()
+        self.selected_run=self.run_select.currentData();self.global_run.blockSignals(True);self.global_run.setCurrentIndex(self.global_run.findData(self.selected_run));self.global_run.blockSignals(False);self.load_selected()
 
     def load_selected(self):
+        self.stop_playback();self.timeline_slider.blockSignals(True);self.timeline_slider.setRange(0,0);self.timeline_slider.blockSignals(False);self.event_position.setText("0 / 0")
         self.timeline.clear();self.graph.clear();self.evidence_path.clear();self.inspector.clear();self.shot.clear();self.graph_canvas.set_states([])
         self.shot.setText("Select an observation")
         self.observations=[];self.contracts.clear();self.findings.clear()
@@ -754,7 +788,7 @@ class Studio(QMainWindow):
                 state=e["payload"]["state"];states.append(state)
                 item=QListWidgetItem(f'Step {e["payload"]["step"]}  /  {state[:8]}');item.setData(Qt.ItemDataRole.UserRole,index);self.evidence_path.addItem(item)
                 self.graph.addItem(f'{len(states):02d}   {state}   •   {e["payload"]["nodes"]} visible nodes')
-        self.graph_canvas.set_states(states)
+        self.graph_canvas.set_states(states);self.timeline_slider.setRange(0,max(0,len(self.observations)-1))
         self.graph_note.setText(f"{len(set(states))} distinct observed fingerprints / {len(states)} observations. Unknown states are not counted as covered.")
         for i,e in enumerate(self.observations):
             if e["kind"]=="observation":self.timeline.setCurrentRow(i);break
@@ -762,7 +796,7 @@ class Studio(QMainWindow):
 
     def select_event(self,index):
         if not 0<=index<len(self.observations):return
-        e=self.observations[index];self.inspector.setPlainText(json.dumps(e,indent=2,ensure_ascii=False))
+        e=self.observations[index];self.timeline_slider.blockSignals(True);self.timeline_slider.setValue(index);self.timeline_slider.blockSignals(False);self.event_position.setText(f"{index+1} / {len(self.observations)}");self.inspector.setPlainText(json.dumps(e,indent=2,ensure_ascii=False))
         if e["kind"]=="observation":self.show_image(self.shot,e["payload"]["screenshot"])
         else:self.shot.clear();self.shot.setText("No screenshot for this event")
 
