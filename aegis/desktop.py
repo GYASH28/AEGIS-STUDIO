@@ -4,14 +4,16 @@ import os
 import sys
 import threading
 from pathlib import Path
-from PySide6.QtCore import Qt, QThread, Signal, Slot, QTimer, QSize, QPointF, QRectF, QUrl
-from PySide6.QtGui import QPixmap, QFont, QPainter, QColor, QLinearGradient, QPen, QPainterPath, QBrush, QShortcut, QKeySequence, QIcon, QDesktopServices
+from tempfile import TemporaryDirectory
+from PySide6.QtCore import Qt, QThread, QThreadPool, Signal, Slot, QTimer, QSize, QPointF, QRectF, QUrl
+from PySide6.QtGui import QPixmap, QFont, QPainter, QColor, QLinearGradient, QRadialGradient, QPen, QPainterPath, QBrush, QShortcut, QKeySequence, QIcon, QDesktopServices
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QPushButton, QStackedWidget, QFrame, QComboBox, QLineEdit, QSpinBox, QCheckBox,
+    QLabel, QPushButton, QStackedWidget, QFrame, QComboBox, QLineEdit, QSpinBox, QCheckBox, QBoxLayout, QTabWidget,
     QFileDialog, QListWidget, QListWidgetItem, QPlainTextEdit, QSplitter, QMessageBox,
     QScrollArea, QGridLayout, QProgressBar, QDialog, QListView, QGraphicsScene, QGraphicsView, QSlider, QSizePolicy, QInputDialog)
 from .adb import Bridge, inspect_apk, doctor
 from .engine import RunSpec, execute
+from .evidence_view import CaptureDecode, EventTracks, TRACKS
 from .store import Store
 from .bundle import export_bundle, verify_bundle
 from .investigation import reproduction_plan, inspect_git
@@ -32,13 +34,29 @@ QWidget { background: #0b1120; color: #edf0fa; font-family: 'Segoe UI'; font-siz
 QWidget#transparent { background:transparent; }
 QFrame#glass { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(39,42,72,220),stop:0.5 rgba(19,29,48,240),stop:1 rgba(23,30,49,235)); border:1px solid #44465e; border-radius:12px; }
 QFrame#glassSoft { background:rgba(24,34,54,224); border:1px solid #39455c; border-radius:9px; }
-QLabel#display { color:#f8f6ff; font-family:Georgia; font-size:42px; font-weight:500; }
+QLabel#display { color:#f8f6ff; font-family:Georgia; font-size:45px; font-weight:500; }
 QLabel#displaySmall { color:#f8f6ff; font-family:Georgia; font-size:29px; font-weight:500; }
 QLabel#homeMetric { font-family:Georgia; font-size:29px; color:#f7f4ff; }
 QLabel#homeEyebrow { color:#c4cce2; font-size:11px; font-weight:600; letter-spacing:2px; }
 QLabel#homeMeta { color:#b4bed1; font-size:11px; }
 QPushButton#quiet { background:rgba(30,40,63,205); border:1px solid #424b65; border-radius:8px; padding:8px 11px; }
 QPushButton#quiet:hover { background:#333958; border-color:#a28ddd; }
+QWidget#atmosphere QPushButton#quiet { padding:6px 9px; }
+QWidget#atmosphere QPushButton#feature { background:rgba(27,35,57,218); border:1px solid #555879;
+    border-radius:9px; padding:6px 10px; font-size:12px; }
+QWidget#atmosphere QPushButton#feature:hover,QWidget#atmosphere QPushButton#feature:focus {
+    background:#332b53; border-color:#bba5fc; }
+QWidget#atmosphere QLabel#homeMeta { font-size:12px; }
+QWidget#evidenceTheater { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #10182c,stop:1 #0a0f1c); }
+QFrame#evidencePanel { background:#131b2e; border:1px solid #3b4362; border-radius:9px; }
+QLabel#evidenceHeading { color:#f3efff; font-size:16px; font-weight:600; }
+QLabel#eventTitle { color:#f4f1ff; font-size:22px; font-weight:600; }
+QWidget#evidenceTheater QPushButton { padding:5px 9px; }
+QWidget#evidenceTheater QLineEdit,QWidget#evidenceTheater QComboBox { padding:5px 8px; }
+QTabWidget::pane { background:#0e1628; border:1px solid #394365; }
+QTabBar::tab { background:#1d253c; padding:7px 11px; color:#c6cde5; }
+QTabBar::tab:selected { background:#433465; color:#fff; }
+QTabBar::tab:focus { border:1px solid #ad98f6; }
 QListWidget#recentRuns { background:transparent; border:none; padding:0; }
 QListWidget#recentRuns::item { padding:2px; border-bottom:1px solid #303a50; }
 QListWidget#recentRuns::item:selected { background:#352a58; }
@@ -67,6 +85,10 @@ QPushButton:focus { border:2px solid #ab9cff; }
 QPushButton:disabled { background:#161b2b; color:#707990; border-color:#252b3d; }
 QPushButton#primary { background:#7149e8; border:1px solid #a087ff; color:#fff; font-weight:600; }
 QPushButton#primary:hover { background:#8463ed; }
+QPushButton#primary:disabled { background:#191d30; color:#777f96; border-color:#2e354d; }
+QListWidget#recordedEvents { padding:2px; }
+QListWidget#recordedEvents::item { padding:4px 9px; }
+
 QPushButton#nav { background:transparent; border:1px solid transparent; color:#bfc5dc; }
 QPushButton#nav:hover { background:#1d243a; }
 QPushButton#nav:checked { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #5841a0,stop:1 #30294f); border:1px solid #8d79c1; color:#fff; }
@@ -89,6 +111,17 @@ def label(text="", name=None):
     if name: w.setObjectName(name)
     return w
 
+class LaunchpadScroll(QScrollArea):
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        home = self.widget()
+        if home is None:
+            return
+        narrow = self.viewport().width() < 1150
+        home.layout().setDirection(QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight)
+        home.setMinimumHeight(1340 if narrow else 0)
+
+
 class CaptureViewport(QLabel):
     def __init__(self,text):
         super().__init__(text);self.original=None
@@ -107,6 +140,39 @@ class CaptureViewport(QLabel):
         self.original=None;super().clear()
     def resizeEvent(self,event):
         super().resizeEvent(event);self.rescale()
+
+class DeviceReplayViewport(CaptureViewport):
+    def rescale(self):
+        # Paint the device frame and original capture in one pass at the current DPI.
+        self.update()
+
+    def paintEvent(self, event):
+        if self.original is None:
+            super().paintEvent(event)
+            return
+        painter = QPainter(self)
+        painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        bounds = QRectF(self.rect())
+        painter.fillRect(bounds, QColor("#090e1b"))
+        light = QRadialGradient(bounds.center(), bounds.width() * .56)
+        light.setColorAt(0, QColor("#382a58"))
+        light.setColorAt(1, QColor(9, 14, 27, 0))
+        painter.fillRect(bounds, light)
+        available = QSize(max(1, self.width() - 32), max(1, self.height() - 32))
+        size = self.original.size().scaled(available, Qt.AspectRatioMode.KeepAspectRatio)
+        screen = QRectF((self.width() - size.width()) / 2, (self.height() - size.height()) / 2,
+                        size.width(), size.height())
+        frame = screen.adjusted(-7, -7, 7, 7)
+        stroke = QLinearGradient(frame.topLeft(), frame.bottomRight())
+        stroke.setColorAt(0, QColor("#8791bd"))
+        stroke.setColorAt(.45, QColor("#9f75e6"))
+        stroke.setColorAt(1, QColor("#4a5b7c"))
+        painter.setPen(QPen(QBrush(stroke), 1.7))
+        painter.setBrush(QColor("#090a13"))
+        painter.drawRoundedRect(frame, 12, 12)
+        painter.drawPixmap(screen, self.original, QRectF(self.original.rect()))
+        painter.end()
+
 
 class RunHistoryStrip(QWidget):
     def __init__(self):
@@ -229,42 +295,84 @@ class GateDial(QWidget):
         p.end()
 
 class StateCanvas(QGraphicsView):
-    """An observed transition map with a text-equivalent list alongside it."""
-    def __init__(self):
-        self.graph_scene=QGraphicsScene()
-        super().__init__(self.graph_scene)
-        self.setRenderHint(QPainter.RenderHint.Antialiasing)
-        self.setAccessibleName("Observed application transition graph; equivalent path list beside it")
-        self.setMinimumHeight(200)
+    """Observed transitions with an equivalent native path list."""
 
-    def set_states(self,states):
-        scene=self.graph_scene;scene.clear()
+    state_chosen = Signal(str)
+
+    def __init__(self, columns=4):
+        self.graph_scene = QGraphicsScene()
+        super().__init__(self.graph_scene)
+        self.columns = columns
+        self.nodes = {}
+        self.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.setAccessibleName("Observed transition graph. The path list contains equivalent selections.")
+        self.setMinimumHeight(100)
+        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+
+    def set_states(self, states):
+        scene = self.graph_scene
+        self.nodes.clear()
+        scene.clear()
         if not states:
-            t=scene.addText("No recorded states. Run a campaign to discover paths.")
-            t.setDefaultTextColor(QColor("#a4abc5"));t.setPos(15,15)
-            scene.setSceneRect(0,0,560,240);return
-        unique=list(dict.fromkeys(states))
-        positions={s:(55+(i%4)*158,60+(i//4)*106) for i,s in enumerate(unique)}
-        edge_set=set(zip(states,states[1:]))
-        pen=QPen(QColor("#9b83dc"),1.6)
-        for a,b in edge_set:
-            x,y=positions[a];xx,yy=positions[b]
-            if a==b:
-                scene.addEllipse(x+70,y-12,32,28,pen);continue
-            scene.addLine(x+52,y+21,xx+52,yy+21,pen)
-            dot=scene.addEllipse(xx+49,yy+18,6,6,QPen(Qt.PenStyle.NoPen),QBrush(QColor("#c8adff")))
-        for i,s in enumerate(unique):
-            x,y=positions[s]
-            scene.addRect(x,y,105,42,QPen(QColor("#7862b8"),1.3),QBrush(QColor("#211e39")))
-            t=scene.addText("State "+str(i+1));t.setDefaultTextColor(QColor("#efebff"));t.setPos(x+5,y+1)
-            sub=scene.addText(s[:8]);sub.setDefaultTextColor(QColor("#b1a5d1"));sub.setPos(x+5,y+19)
-        scene.setSceneRect(scene.itemsBoundingRect().adjusted(-24,-24,24,24))
+            text = scene.addText("No observed states")
+            text.setDefaultTextColor(QColor("#a4abc5"))
+            text.setPos(16, 12)
+            scene.setSceneRect(0, 0, 158, 54)
+            return
+        unique = list(dict.fromkeys(states))
+        positions = {state: (18 + i % self.columns * 132, 21 + i // self.columns * 84)
+                     for i, state in enumerate(unique)}
+        edge = QPen(QColor("#9e84db"), 1.5)
+        for previous, current in dict.fromkeys(zip(states, states[1:])):
+            x, y = positions[previous]
+            xx, yy = positions[current]
+            if previous == current:
+                scene.addEllipse(x + 74, y - 8, 32, 26, edge)
+                continue
+            path = QPainterPath(QPointF(x + 50, y + 19))
+            path.cubicTo(x + 50, (y + yy) / 2 + 19, xx + 50, (y + yy) / 2 + 19, xx + 50, yy + 19)
+            scene.addPath(path, edge)
+        for index, state in enumerate(unique):
+            x, y = positions[state]
+            box = scene.addRect(x, y, 105, 42, QPen(QColor("#7862b8"), 1.3), QBrush(QColor("#211e39")))
+            self.nodes[state] = box
+            text = scene.addText(f"State {index + 1}\n{state[:8]}")
+            text.setDefaultTextColor(QColor("#efebff"))
+            text.setPos(x + 8, y)
+            for target in (box, text):
+                target.setData(0, state)
+        scene.setSceneRect(scene.itemsBoundingRect().adjusted(-16, -16, 16, 16))
+
+    def highlight(self, active):
+        for state, node in self.nodes.items():
+            node.setPen(QPen(QColor("#d6beff" if state == active else "#7862b8"), 1.8 if state == active else 1.2))
+            node.setBrush(QColor("#45346c" if state == active else "#211e39"))
+
+    def fit(self):
+        self.resetTransform()
+        if self.sceneRect().width() > self.viewport().width() or self.sceneRect().height() > self.viewport().height():
+            self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+    def mousePressEvent(self, event):
+        item = self.itemAt(event.position().toPoint())
+        if event.button() == Qt.MouseButton.LeftButton and item and item.data(0):
+            self.state_chosen.emit(item.data(0))
+            return
+        super().mousePressEvent(event)
+
 
 class Studio(QMainWindow):
+    captures_decoded = Signal(int, object)
+
     def __init__(self, root=None):
         super().__init__()
         self.store=Store(root or Path.home()/".aegis")
         self.bridge=Bridge();self.worker=None;self.selected_run=None;self.observations=[];self.completion=None
+        self.capture_pool = QThreadPool(self)
+        self.capture_pool.setMaxThreadCount(1)
+        self.capture_generation = 0
+        self.capture_targets = {}
+        self.captures_decoded.connect(self.apply_capture_previews)
         self.setWindowTitle("AEGIS Studio — Android Quality Intelligence")
         self.resize(1672,941);self.setMinimumSize(1120,690)
         self.setStyleSheet(STYLE)
@@ -334,10 +442,18 @@ class Studio(QMainWindow):
         if name=="Rulebook":self.refresh_rules()
 
     def build_home(self):
-        # All controls are real native widgets. A scroll area keeps smaller windows usable.
-        scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        home=Atmosphere();home.setMinimumSize(850,770);scroll.setWidget(home);self.pages["Launchpad"]=self.stack.addWidget(scroll)
-        columns=QHBoxLayout(home);columns.setContentsMargins(17,9,17,11);columns.setSpacing(13)
+        scroll = LaunchpadScroll()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        home = Atmosphere()
+        self.launchpad_surface = home
+        self.launchpad_scroll = scroll
+        scroll.setWidget(home)
+        self.pages["Launchpad"] = self.stack.addWidget(scroll)
+        columns = QBoxLayout(QBoxLayout.Direction.LeftToRight, home)
+        columns.setContentsMargins(17, 10, 17, 11)
+        columns.setSpacing(13)
+
         def glass(title=None,soft=False):
             p=QFrame();p.setObjectName("glassSoft" if soft else "glass")
             l=QVBoxLayout(p);l.setContentsMargins(13,11,13,11);l.setSpacing(7)
@@ -348,17 +464,34 @@ class Studio(QMainWindow):
         def line():
             f=QFrame();f.setObjectName("divider");f.setFixedHeight(1);return f
         left=QWidget();left.setObjectName("transparent");ll=QVBoxLayout(left);ll.setContentsMargins(0,0,0,0);ll.setSpacing(10)
-        hero=QWidget();hero.setObjectName("transparent");hl=QVBoxLayout(hero);hl.setContentsMargins(15,9,7,0);hl.setSpacing(5)
+        hero=QWidget();hero.setObjectName("transparent");hl=QVBoxLayout(hero);hl.setContentsMargins(10,9,0,0);hl.setSpacing(6)
         hl.addWidget(label("P R O J E C T   L A U N C H P A D","homeEyebrow"))
-        heading=label("Your Android Quality\nCommand Center","display");heading.setStyleSheet("font-family:Georgia;font-size:40px;color:#fbf8ff;");hl.addWidget(heading)
-        sub=label("Test, analyze, and release with confidence —\nreal Android execution, evidence and local intelligence.","muted");sub.setStyleSheet("font-size:14px;color:#c3cbe0;");hl.addWidget(sub)
+        heading=label("Your Android Quality\nCommand Center","display");hl.addWidget(heading)
+        sub=label("Test Android apps and review the evidence behind each run.","muted");sub.setStyleSheet("font-size:14px;color:#c3cbe0;");hl.addWidget(sub)
         hl.addStretch()
         features=QHBoxLayout();features.setSpacing(10)
-        for text,target in [("◈  Full-Spectrum Testing\n     Functional · UI · Performance","Run Builder"),("✧  Guided Exploration\n     Discover application behavior","Application Universe"),("◇  Evidence-Backed Releases\n     Every decision, with proof","Release Cockpit")]:
-            b=quick(text,target);b.setMinimumHeight(51);b.setStyleSheet("font-size:11px;text-align:left;");features.addWidget(b,1)
-        hl.addLayout(features);hero.setMinimumHeight(230);ll.addWidget(hero,30)
-        project,pl=glass()
-        top=QHBoxLayout();mark=label("◇");mark.setAlignment(Qt.AlignmentFlag.AlignCenter);mark.setFixedSize(40,40);mark.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #4773a4,stop:1 #206f66);border-radius:9px;font-size:24px;color:#c9fff0;");top.addWidget(mark)
+        for text, target, icon in [
+            ("Full-Spectrum Testing\nFunctional · UI · Performance", "Run Builder", 1),
+            ("Guided Exploration\nObserved screens and actions", "Application Universe", 4),
+            ("Evidence-Backed Releases\nInspect release requirements", "Release Cockpit", 8),
+        ]:
+            feature = button(text, lambda _, page=target: self.go(page))
+            feature.setObjectName("feature")
+            feature.setIcon(nav_icon(icon))
+            feature.setIconSize(QSize(24, 24))
+            feature.setMinimumHeight(53)
+            features.addWidget(feature, 1)
+        hl.addLayout(features)
+        hero.setMinimumHeight(221)
+        ll.addWidget(hero, 28)
+        project, pl = glass()
+        top = QHBoxLayout()
+        mark = QLabel()
+        mark.setPixmap(nav_icon(7).pixmap(24, 24))
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mark.setFixedSize(40, 40)
+        mark.setStyleSheet("background:#245752;border:1px solid #39817e;border-radius:9px;")
+        top.addWidget(mark)
         projectcol=QVBoxLayout();projectcol.setSpacing(2);self.home_project=label("No project selected","section");self.home_project_meta=label("Choose an APK or a recorded campaign","homeMeta");projectcol.addWidget(self.home_project);projectcol.addWidget(self.home_project_meta);top.addLayout(projectcol,1)
         top.addWidget(quick("Device Lab","Device Lab"));top.addWidget(quick("Test profiles","Run Builder"));pl.addLayout(top);pl.addWidget(line())
         row=QHBoxLayout();row.setSpacing(10)
@@ -366,44 +499,51 @@ class Studio(QMainWindow):
         self.metrics=[]
         for title in ("Campaigns","Observed","Failed","Unresolved"):
             col=QVBoxLayout();col.setSpacing(4);col.addWidget(label(title,"homeMeta"));v=label("0","homeMetric");col.addWidget(v);self.metrics.append(v);row.addLayout(col,1)
-        pl.addLayout(row);project.setMinimumHeight(152);ll.addWidget(project,20)
+        pl.addLayout(row);project.setMinimumHeight(142);ll.addWidget(project,19)
         graphs=QHBoxLayout();graphs.setSpacing(10)
-        a,al=glass("↗  Observation Trend");al.addWidget(label("Captured observations · last 14 campaigns","homeMeta"));self.observation_chart=EvidenceChart("observations");al.addWidget(self.observation_chart,1);self.home_obs_note=label("No measurements yet","homeMeta");al.addWidget(self.home_obs_note)
-        b,bl=glass("◇  Defect Trend by Severity");bl.addWidget(label("Recorded findings · critical / high / medium / low","homeMeta"));self.defect_chart=EvidenceChart("defects");bl.addWidget(self.defect_chart,1);self.home_defect_note=label("No recorded findings","homeMeta");bl.addWidget(self.home_defect_note)
+        a,al=glass("Observation Trend");al.addWidget(label("Captured observations · last 14 campaigns","homeMeta"));self.observation_chart=EvidenceChart("observations");al.addWidget(self.observation_chart,1);self.home_obs_note=label("No measurements yet","homeMeta");al.addWidget(self.home_obs_note)
+        b,bl=glass("Defect Trend by Severity");bl.addWidget(label("Recorded findings · critical / high / medium / low","homeMeta"));self.defect_chart=EvidenceChart("defects");bl.addWidget(self.defect_chart,1);self.home_defect_note=label("No recorded findings","homeMeta");bl.addWidget(self.home_defect_note)
         graphs.addWidget(a,1);graphs.addWidget(b,1);ll.addLayout(graphs,25)
-        recent,rl=glass();rh=QHBoxLayout();rh.addWidget(label("▤  Recent Runs","section"),1);self.open_btn=button("Open evidence  →",self.open_history);self.open_btn.setObjectName("quiet");rh.addWidget(self.open_btn);rl.addLayout(rh)
+        recent,rl=glass();rh=QHBoxLayout();rh.addWidget(label("Recent Runs","section"),1);self.open_btn=button("Open evidence  →",self.open_history);self.open_btn.setObjectName("quiet");rh.addWidget(self.open_btn);rl.addLayout(rh)
         headings=QHBoxLayout();headings.setContentsMargins(5,0,5,0)
         for name,stretch in [("Run",2),("Package",4),("Device",3),("Result",2)]:
             headings.addWidget(label(name,"homeMeta"),stretch)
         rl.addLayout(headings)
         self.history_empty=label("No runs yet. Configure a campaign to record real evidence.","homeMeta");rl.addWidget(self.history_empty)
-        self.history=QListWidget();self.history.setObjectName("recentRuns");self.history.itemDoubleClicked.connect(self.open_history);self.history.itemActivated.connect(self.open_history);self.history.setMinimumHeight(50);rl.addWidget(self.history,1)
+        self.history=QListWidget();self.history.setObjectName("recentRuns");self.history.itemDoubleClicked.connect(self.open_history);self.history.itemActivated.connect(self.open_history);self.history.setMinimumHeight(50);self.history.setMaximumHeight(108);rl.addWidget(self.history);rl.addStretch(1)
         recent.setMinimumHeight(140);ll.addWidget(recent,23)
         columns.addWidget(left,60)
-        right,r=glass();r.setContentsMargins(16,13,16,12);r.setSpacing(10)
+        right,r=glass();r.setContentsMargins(16,13,16,12);r.setSpacing(8)
         r.addWidget(label("R E L E A S E   C O C K P I T","homeEyebrow"));r.addWidget(label("Release Readiness","displaySmall"))
         self.home_release_context=label("Evidence-backed decision for selected campaign","muted");r.addWidget(self.home_release_context)
-        readiness=QHBoxLayout();readiness.setSpacing(10);ringcol=QVBoxLayout();ringcol.addWidget(ReadinessRing(),1);status=label("NOT CERTIFIED","caution");status.setAlignment(Qt.AlignmentFlag.AlignCenter);ringcol.addWidget(status);readiness.addLayout(ringcol,42)
-        checks=QVBoxLayout();checks.setSpacing(5)
+        readiness=QHBoxLayout();readiness.setSpacing(10);readiness.addWidget(ReadinessRing(),42)
+        checks=QVBoxLayout();checks.setSpacing(5);checks.addStretch()
         for name in ("Functional tests","UI & visual checks","Performance","Security (MASVS)","Stability / soak"):
-            cell,cl=glass(soft=True);cl.setContentsMargins(8,5,8,5);cr=QHBoxLayout();cr.addWidget(label(name,"homeMeta"),1);cr.addWidget(label("—","caution"));cl.addLayout(cr);checks.addWidget(cell)
-        readiness.addLayout(checks,58);r.addLayout(readiness,1);r.addWidget(line())
-        title=QHBoxLayout();title.addWidget(label("◇  Release Gates","section"),1);title.addWidget(label("Not certified","homeMeta"));r.addLayout(title)
+            cell,cl=glass(soft=True);cl.setContentsMargins(8,5,8,5);cr=QHBoxLayout();cr.addWidget(label(name,"homeMeta"),1);cr.addWidget(label("Unverified","caution"));cl.addLayout(cr);checks.addWidget(cell)
+        checks.addStretch()
+        readiness.addLayout(checks, 58)
+        readout = QWidget()
+        readout.setObjectName("transparent")
+        readout.setLayout(readiness)
+        readout.setMaximumHeight(238)
+        r.addWidget(readout)
+        r.addWidget(line())
+        title=QHBoxLayout();title.addWidget(label("Release Gates","section"),1);title.addWidget(label("Not certified","homeMeta"));r.addLayout(title)
         gates=QHBoxLayout();gates.setSpacing(6)
         for name in ("Contracts","Coverage","Critical\ndefects","Performance","Security"):
             box,bo=glass(soft=True);bo.setContentsMargins(3,7,3,7);bo.setSpacing(3);sym=label("○","caution");sym.setAlignment(Qt.AlignmentFlag.AlignCenter);bo.addWidget(sym)
             t=label(name,"homeMeta");t.setAlignment(Qt.AlignmentFlag.AlignCenter);bo.addWidget(t);gates.addWidget(box,1)
         r.addLayout(gates);r.addWidget(quick("Inspect release requirements  →","Release Cockpit"));r.addWidget(line())
-        r.addWidget(label("▱  Evidence Summary","section"))
+        r.addWidget(label("Evidence Summary","section"))
         tiles=QHBoxLayout();tiles.setSpacing(6);self.home_evidence=[]
-        for name,target in [("Reports","Evidence Theater"),("Replays","Reproduction Studio"),("Visual diff","Visual Atelier"),("Perf traces","Motion Microscope")]:
+        for name,target in [("Assertions","Evidence Theater"),("Replay route","Reproduction Studio"),("Captures","Visual Atelier"),("Traces","Motion Microscope")]:
             box,bo=glass(soft=True);bo.setContentsMargins(6,7,6,7);bo.setSpacing(5);bo.addWidget(quick(name,target));v=label("—","homeMeta");v.setAlignment(Qt.AlignmentFlag.AlignCenter);bo.addWidget(v);self.home_evidence.append(v);tiles.addWidget(box,1)
         r.addLayout(tiles);r.addWidget(line())
-        dh=QHBoxLayout();dh.addWidget(label("▯  Device Health","section"),1);dh.addWidget(quick("Device Lab","Device Lab"));r.addLayout(dh)
+        dh=QHBoxLayout();dh.addWidget(label("Device Health","section"),1);dh.addWidget(quick("Device Lab","Device Lab"));r.addLayout(dh)
         self.home_devices=label("Inventory not scanned","homeMetric");r.addWidget(self.home_devices)
         info=doctor();self.setup_state=label("ADB "+("detected" if info["adb"] else "not detected")+"  ·  Build-Tools "+("detected" if info["aapt"] else "not detected"),"homeMeta");r.addWidget(self.setup_state)
-        r.addWidget(label("Connect an isolated emulator to inspect availability. Online status is not a health certification.","muted"))
-        scan=button("Discover connected devices",self.discover);scan.setObjectName("quiet");r.addWidget(scan);columns.addWidget(right,40)
+        r.addWidget(label("Discover authorized devices to see their ADB status.","muted"))
+        scan=button("Discover connected devices",self.discover);scan.setObjectName("quiet");r.addWidget(scan);r.addStretch();columns.addWidget(right,40)
 
     def update_home_context(self):
         rid=self.selected_run
@@ -416,7 +556,7 @@ class Studio(QMainWindow):
         events=self.store.events(rid)
         self.home_project.setText(record["package"]);self.home_project_meta.setText("Local project  /  "+record["serial"])
         self.home_release_context.setText("Campaign "+rid[:8]+"  ·  "+record["state"])
-        values=[str(sum(e["kind"]=="verdict" for e in events))+" verdicts",str(sum(e["kind"]=="action" for e in events))+" actions",str(sum(e["kind"]=="observation" for e in events))+" captures",str(sum(e["kind"]=="measurement" for e in events))+" samples"]
+        values=[str(sum(e["kind"]=="verdict" for e in events))+" verdicts",str(sum(e["kind"]=="action" for e in events))+" actions",str(sum(e["kind"]=="observation" for e in events))+" captures",str(sum(e["kind"]=="measurement" and e["payload"].get("kind")=="perfetto_trace" for e in events))+" traces"]
         for w,value in zip(self.home_evidence,values):w.setText(value)
 
     def refresh_home_history(self,runs):
@@ -483,28 +623,177 @@ class Studio(QMainWindow):
         split.addWidget(p);split.setSizes([440,650]);l.addWidget(split,1)
 
     def build_evidence(self):
-        l=self.page("Evidence Theater","Inspect a recorded campaign • synchronized device evidence and event sequence")
-        self.run_select=QComboBox();self.run_select.currentIndexChanged.connect(self.run_changed);l.addWidget(self.run_select)
-        split=QSplitter(Qt.Orientation.Horizontal)
-        p,pl=panel("Observed journey")
-        self.evidence_path=QListWidget();self.evidence_path.itemClicked.connect(lambda item:self.timeline.setCurrentRow(item.data(Qt.ItemDataRole.UserRole)));self.evidence_path.itemActivated.connect(lambda item:self.timeline.setCurrentRow(item.data(Qt.ItemDataRole.UserRole)))
-        pl.addWidget(self.evidence_path,1);pl.addWidget(label("Select an observed state to focus its evidence.","muted"));split.addWidget(p)
-        p,pl=panel("Device replay")
-        self.shot=CaptureViewport("No evidence selected");self.shot.setAlignment(Qt.AlignmentFlag.AlignCenter);self.shot.setMinimumSize(170,220);pl.addWidget(self.shot,1);split.addWidget(p)
-        p,pl=panel("Evidence inspector")
-        self.inspector=QPlainTextEdit();self.inspector.setReadOnly(True);pl.addWidget(self.inspector,1)
-        pl.addWidget(button("Export report JSON",self.export));pl.addWidget(button("Export evidence bundle",self.export_bundle));split.addWidget(p)
-        split.setSizes([235,410,420]);l.addWidget(split,1)
-        p,pl=panel("Synchronized event timeline")
-        self.timeline=QListWidget();self.timeline.setFlow(QListView.Flow.LeftToRight)
-        self.timeline.setWrapping(False);self.timeline.setHorizontalScrollMode(QListView.ScrollMode.ScrollPerPixel)
-        self.timeline.setFixedHeight(78);self.timeline.currentRowChanged.connect(self.select_event)
-        self.play_timer=QTimer(self);self.play_timer.setInterval(850);self.play_timer.timeout.connect(self.advance_playback)
-        controls=QHBoxLayout();self.play_btn=button("Play sequence",self.toggle_playback);controls.addWidget(self.play_btn)
-        controls.addWidget(button("Previous",lambda:self.step_event(-1)));controls.addWidget(button("Next",lambda:self.step_event(1)))
-        self.timeline_slider=QSlider(Qt.Orientation.Horizontal);self.timeline_slider.setRange(0,0);self.timeline_slider.setAccessibleName("Event sequence position");self.timeline_slider.valueChanged.connect(self.timeline.setCurrentRow);controls.addWidget(self.timeline_slider,1)
-        self.event_position=label("0 / 0","muted");controls.addWidget(self.event_position);pl.addLayout(controls)
-        pl.addWidget(self.timeline);l.addWidget(p)
+        page = QWidget()
+        page.setObjectName("evidenceTheater")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(15, 12, 15, 12)
+        layout.setSpacing(9)
+        self.pages["Evidence Theater"] = self.stack.addWidget(page)
+
+        def section(title):
+            frame = QFrame()
+            frame.setObjectName("evidencePanel")
+            body = QVBoxLayout(frame)
+            body.setContentsMargins(10, 9, 10, 9)
+            body.setSpacing(6)
+            body.addWidget(label(title, "evidenceHeading"))
+            return frame, body
+
+        heading = QHBoxLayout()
+        title = QVBoxLayout()
+        title.setSpacing(1)
+        title.addWidget(label("Evidence Theater", "title"))
+        self.evidence_context = label("Select a recorded campaign", "homeMeta")
+        title.addWidget(self.evidence_context)
+        heading.addLayout(title, 1)
+        self.run_select = QComboBox()
+        self.run_select.setAccessibleName("Evidence campaign")
+        self.run_select.setPlaceholderText("No recorded campaigns")
+        self.run_select.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.run_select.setMinimumContentsLength(22)
+        self.run_select.setMaximumWidth(340)
+        self.run_select.currentIndexChanged.connect(self.run_changed)
+        heading.addWidget(self.run_select, 1)
+        self.report_btn = button("Report JSON", self.export)
+        self.bundle_btn = button("Export evidence", self.export_bundle, True)
+        heading.addWidget(self.report_btn)
+        heading.addWidget(self.bundle_btn)
+        layout.addLayout(heading)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
+        self.evidence_split = split
+        frame, body = section("Observed state graph")
+        self.evidence_graph = StateCanvas(columns=2)
+        self.evidence_graph.state_chosen.connect(self.select_state)
+        tools = QHBoxLayout()
+        tools.addWidget(button("Zoom +", lambda: self.evidence_graph.scale(1.2, 1.2)))
+        tools.addWidget(button("Zoom −", lambda: self.evidence_graph.scale(1 / 1.2, 1 / 1.2)))
+        tools.addWidget(button("Fit", self.evidence_graph.fit))
+        tools.addStretch()
+        body.addLayout(tools)
+        body.addWidget(self.evidence_graph, 1)
+        self.evidence_path = QListWidget()
+        self.evidence_path.setAccessibleName("Observed steps")
+        self.evidence_path.setMaximumHeight(100)
+        self.evidence_path.currentItemChanged.connect(
+            lambda item, _: self.timeline.setCurrentRow(item.data(Qt.ItemDataRole.UserRole)) if item else None)
+        body.addWidget(self.evidence_path)
+        split.addWidget(frame)
+
+        frame, body = section("Device replay")
+        self.capture_caption = label("Recorded screenshots", "homeMeta")
+        body.addWidget(self.capture_caption)
+        self.shot = DeviceReplayViewport("No capture selected")
+        self.shot.setMinimumSize(160, 128)
+        body.addWidget(self.shot, 1)
+        self.play_timer = QTimer(self)
+        self.play_timer.setInterval(850)
+        self.play_timer.timeout.connect(self.advance_playback)
+        controls = QHBoxLayout()
+        self.play_btn = button("Play sequence", self.toggle_playback)
+        self.previous_btn = button("Previous", lambda: self.step_event(-1))
+        self.next_btn = button("Next", lambda: self.step_event(1))
+        for control in (self.play_btn, self.previous_btn, self.next_btn):
+            controls.addWidget(control)
+        controls.addStretch()
+        self.event_position = label("0 / 0", "homeMeta")
+        controls.addWidget(self.event_position)
+        body.addLayout(controls)
+        self.timeline_slider = QSlider(Qt.Orientation.Horizontal)
+        self.timeline_slider.setRange(0, 0)
+        self.timeline_slider.setAccessibleName("Event sequence position")
+        self.timeline_slider.valueChanged.connect(lambda index: self.timeline.setCurrentRow(index))
+        body.addWidget(self.timeline_slider)
+        split.addWidget(frame)
+
+        frame, body = section("Evidence inspector")
+        tabs = QTabWidget()
+        tabs.setAccessibleName("Evidence inspector")
+        summary = QWidget()
+        summary_layout = QVBoxLayout(summary)
+        self.event_type = label("No event selected", "eventTitle")
+        self.event_meta = label("", "homeMeta")
+        self.event_summary = label("")
+        for widget in (self.event_type, self.event_meta, self.event_summary):
+            summary_layout.addWidget(widget)
+        summary_layout.addStretch(1)
+        inline_compare = QFrame()
+        inline_compare.setObjectName("glassSoft")
+        preview = QVBoxLayout(inline_compare)
+        preview.setContentsMargins(7, 5, 7, 6)
+        preview.setSpacing(4)
+        preview.addWidget(label("Recorded captures", "evidenceHeading"))
+        thumbnail_row = QHBoxLayout()
+        self.before_thumbnail = CaptureViewport("Previous observation")
+        self.after_thumbnail = CaptureViewport("Selected observation")
+        for title_text, capture in (("Previous", self.before_thumbnail), ("Selected", self.after_thumbnail)):
+            column = QVBoxLayout()
+            column.setSpacing(3)
+            column.addWidget(label(title_text, "homeMeta"))
+            capture.setMinimumSize(74, 64)
+            capture.setMaximumHeight(118)
+            column.addWidget(capture, 1)
+            thumbnail_row.addLayout(column, 1)
+        preview.addLayout(thumbnail_row, 1)
+        summary_layout.addWidget(inline_compare, 3)
+        self.trace_summary = label("Diagnostics: unavailable", "homeMeta")
+        summary_layout.addWidget(self.trace_summary)
+        summary_layout.addWidget(button("Open Motion Microscope", lambda: self.go("Motion Microscope")))
+        summary_scroll = QScrollArea()
+        summary_scroll.setWidgetResizable(True)
+        summary_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        summary_scroll.setWidget(summary)
+        tabs.addTab(summary_scroll, "Summary")
+        comparison = QWidget()
+        compare = QVBoxLayout(comparison)
+        compare.setContentsMargins(7, 7, 7, 7)
+        plates = QHBoxLayout()
+        self.before_capture = CaptureViewport("No earlier capture")
+        self.after_capture = CaptureViewport("No selected capture")
+        for title_text, capture in (("Previous observation", self.before_capture),
+                                    ("Selected observation", self.after_capture)):
+            column = QVBoxLayout()
+            column.addWidget(label(title_text, "homeMeta"))
+            column.addWidget(capture, 1)
+            plates.addLayout(column, 1)
+        compare.addLayout(plates, 1)
+        compare.addWidget(button("Open Visual Atelier", lambda: self.go("Visual Atelier")))
+        tabs.addTab(comparison, "Compare")
+        self.inspector = QPlainTextEdit()
+        self.inspector.setReadOnly(True)
+        self.inspector.setAccessibleName("Raw ledger event")
+        tabs.addTab(self.inspector, "Raw event")
+        body.addWidget(tabs, 1)
+        split.addWidget(frame)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 4)
+        split.setStretchFactor(2, 4)
+        layout.addWidget(split, 1)
+
+        frame, body = section("Synchronized timeline")
+        self.event_tracks = EventTracks()
+        self.event_tracks.selected.connect(lambda index: self.timeline.setCurrentRow(index))
+        track_filter = QComboBox()
+        track_filter.setAccessibleName("Timeline track filter")
+        track_filter.addItems(["All tracks", *(name for name, _ in TRACKS)])
+        track_filter.currentIndexChanged.connect(self.event_tracks.set_filter)
+        row = QHBoxLayout()
+        row.addWidget(track_filter)
+        row.addStretch()
+        row.addWidget(label("Host timestamps · recorded events", "homeMeta"))
+        body.addLayout(row)
+        body.addWidget(self.event_tracks)
+        self.timeline = QListWidget()
+        self.timeline.setObjectName("recordedEvents")
+        self.timeline.setAccessibleName("Recorded events")
+        self.timeline.setFlow(QListView.Flow.LeftToRight)
+        self.timeline.setWrapping(False)
+        self.timeline.setHorizontalScrollMode(QListView.ScrollMode.ScrollPerPixel)
+        self.timeline.setFixedHeight(51)
+        self.timeline.currentRowChanged.connect(self.select_event)
+        body.addWidget(self.timeline)
+        layout.addWidget(frame)
 
     def step_event(self,delta):
         if self.timeline.count():self.timeline.setCurrentRow(max(0,min(self.timeline.count()-1,self.timeline.currentRow()+delta)))
@@ -916,7 +1205,7 @@ class Studio(QMainWindow):
         for w,v in zip(self.metrics,values):w.setText(str(v))
         self.refresh_home_history(runs)
         self.global_run.blockSignals(True);self.global_run.clear()
-        self.history.clear();self.history_empty.setVisible(not runs);self.open_btn.setEnabled(bool(runs));self.run_select.blockSignals(True);self.run_select.clear()
+        self.history.clear();self.history.setVisible(bool(runs));self.history_empty.setVisible(not runs);self.open_btn.setEnabled(bool(runs));self.run_select.blockSignals(True);self.run_select.clear()
         for r in runs:
             desc=r["package"]+"    /    "+r["state"].upper()+"    /    "+r["id"][:8]
             item=QListWidgetItem();item.setData(Qt.ItemDataRole.UserRole,r["id"]);item.setSizeHint(QSize(0,28));self.history.addItem(item)
@@ -925,14 +1214,15 @@ class Studio(QMainWindow):
                 t=label(value,"homeMeta");t.setWordWrap(False);t.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred);cl.addWidget(t,stretch)
             item.setText("");self.history.setItemWidget(item,cell);item.setData(Qt.ItemDataRole.AccessibleTextRole,desc)
             self.run_select.addItem(desc,r["id"]);self.global_run.addItem(desc,r["id"])
-        if self.selected_run:
-            i=self.run_select.findData(self.selected_run)
-            if i>=0:self.run_select.setCurrentIndex(i)
+        previous = self.run_select.findData(self.selected_run)
+        self.run_select.setCurrentIndex(previous if previous >= 0 else (0 if runs else -1))
         self.run_select.blockSignals(False)
         self.selected_run=self.run_select.currentData()
         self.global_run.setCurrentIndex(self.global_run.findData(self.selected_run));self.global_run.blockSignals(False)
         if self.history.count():self.history.setCurrentRow(0)
-        self.update_release();self.update_home_context()
+        if self.stack.currentIndex() == self.pages["Release Cockpit"]:
+            self.update_release()
+        self.update_home_context()
 
     def open_history(self,*args):
         item=self.history.currentItem()
@@ -949,41 +1239,172 @@ class Studio(QMainWindow):
         self.selected_run=self.run_select.currentData();self.global_run.blockSignals(True);self.global_run.setCurrentIndex(self.global_run.findData(self.selected_run));self.global_run.blockSignals(False);self.load_selected();self.update_home_context()
 
     def load_selected(self):
-        self.stop_playback();self.timeline_slider.blockSignals(True);self.timeline_slider.setRange(0,0);self.timeline_slider.blockSignals(False);self.event_position.setText("0 / 0")
-        self.timeline.clear();self.graph.clear();self.evidence_path.clear();self.inspector.clear();self.shot.clear();self.graph_canvas.set_states([])
-        self.shot.setText("Select an observation")
-        self.observations=[];self.contracts.clear();self.findings.clear()
-        self.update_investigation_views()
-        if not self.selected_run:
-            self.graph_note.setText("No observations yet.");return
-        self.observations=self.store.events(self.selected_run)
-        self.update_investigation_views()
-        states=[]
-        for index,e in enumerate(self.observations):
-            self.timeline.addItem(f'{e["seq"]:03d}  {e["kind"]}')
-            if e["kind"]=="verdict":
-                self.contracts.addItem(e["payload"]["outcome"].upper()+"  •  "+e["payload"]["expected"]+"  /  "+e["payload"]["reason"])
-            if e["kind"]=="heuristic":
-                for hint in e["payload"].get("hints",[]):
-                    item=QListWidgetItem("SCREENING  •  "+hint["detail"]);item.setData(Qt.ItemDataRole.UserRole,index);self.findings.addItem(item)
-            if e["kind"]=="finding":
-                item=QListWidgetItem(e["payload"]["severity"].upper()+"  •  "+e["payload"]["detail"])
-                item.setData(Qt.ItemDataRole.UserRole,index);self.findings.addItem(item)
-            if e["kind"]=="observation":
-                state=e["payload"]["state"];states.append(state)
-                item=QListWidgetItem(f'Step {e["payload"]["step"]}  /  {state[:8]}');item.setData(Qt.ItemDataRole.UserRole,index);self.evidence_path.addItem(item)
-                self.graph.addItem(f'{len(states):02d}   {state}   •   {e["payload"]["nodes"]} visible nodes')
-        self.graph_canvas.set_states(states);self.timeline_slider.setRange(0,max(0,len(self.observations)-1))
-        self.graph_note.setText(f"{len(set(states))} distinct observed fingerprints / {len(states)} observations. Unknown states are not counted as covered.")
-        for i,e in enumerate(self.observations):
-            if e["kind"]=="observation":self.timeline.setCurrentRow(i);break
-        self.update_release()
+        self.stop_playback()
+        show_evidence = self.stack.currentIndex() == self.pages["Evidence Theater"]
+        previous = self.timeline.currentRow() if getattr(self, "loaded_evidence_run", None) == self.selected_run else -1
+        self.loaded_evidence_run = self.selected_run
+        self.timeline.blockSignals(True)
+        self.timeline_slider.blockSignals(True)
+        self.evidence_path.blockSignals(True)
+        self.timeline.clear()
+        self.graph.clear()
+        self.evidence_path.clear()
+        self.contracts.clear()
+        self.findings.clear()
+        self.inspector.clear()
+        self.observations = self.store.events(self.selected_run) if self.selected_run else []
+        self.observation_rows = []
+        self.state_rows = {}
+        states = []
+        for index, event in enumerate(self.observations):
+            kind, payload = event["kind"], event["payload"]
+            self.timeline.addItem(f'{event["seq"]:03d}  {kind.replace("_", " ")}')
+            if kind == "verdict":
+                self.contracts.addItem(f'{payload.get("outcome", "unknown").upper()}  ·  '
+                                       f'{payload.get("expected", "")}  /  {payload.get("reason", "")}')
+            if kind == "heuristic":
+                for hint in payload.get("hints", []):
+                    item = QListWidgetItem("SCREENING  ·  " + hint["detail"])
+                    item.setData(Qt.ItemDataRole.UserRole, index)
+                    self.findings.addItem(item)
+            if kind == "finding":
+                item = QListWidgetItem(f'{payload["severity"].upper()}  ·  {payload["detail"]}')
+                item.setData(Qt.ItemDataRole.UserRole, index)
+                self.findings.addItem(item)
+            if kind == "observation":
+                state = payload["state"]
+                states.append(state)
+                self.observation_rows.append(index)
+                self.state_rows.setdefault(state, index)
+                item = QListWidgetItem(f'Step {payload["step"]}  /  {state[:8]}')
+                item.setData(Qt.ItemDataRole.UserRole, index)
+                self.evidence_path.addItem(item)
+                self.graph.addItem(f'{len(states):02d}   {state}   ·   {payload["nodes"]} visible nodes')
+        self.evidence_path.blockSignals(False)
+        self.graph_canvas.set_states(states)
+        self.evidence_graph.set_states(states)
+        if show_evidence:
+            self.evidence_graph.fit()
+        self.graph_note.setText(f"{len(set(states))} distinct observed fingerprints / {len(states)} observations.")
+        self.event_tracks.set_events(self.observations)
+        self.timeline_slider.setRange(0, max(0, len(self.observations) - 1))
+        self.timeline_slider.blockSignals(False)
+        self.timeline.blockSignals(False)
+        self.evidence_context.setText(f"{self.selected_run[:8]}  ·  {len(self.observations)} recorded events"
+                                      if self.selected_run else "Select a recorded campaign")
+        measures = {e["payload"].get("kind") for e in self.observations if e["kind"] == "measurement"}
+        available = [title for key, title in (("perfetto_trace", "Perfetto trace"), ("frame_stats", "HWUI"),
+                     ("memory", "memory PSS")) if key in measures]
+        self.trace_summary.setText("Diagnostics: " + (", ".join(available) if available else "unavailable"))
+        self.report_btn.setEnabled(bool(self.selected_run))
+        self.bundle_btn.setEnabled(bool(self.selected_run))
+        if self.stack.currentIndex() in {self.pages[name] for name in
+                                         ("Visual Atelier", "Motion Microscope", "Reproduction Studio")}:
+            self.update_investigation_views()
+        if self.observations:
+            decisive = next((i for i, event in enumerate(self.observations) if
+                             event["kind"] == "finding" or
+                             (event["kind"] == "verdict" and event["payload"].get("outcome") == "fail")), None)
+            initial = decisive if decisive is not None else (self.observation_rows[0] if self.observation_rows else 0)
+            self.timeline.setCurrentRow(previous if 0 <= previous < len(self.observations) else initial)
+        else:
+            self.select_event(-1)
 
-    def select_event(self,index):
-        if not 0<=index<len(self.observations):return
-        e=self.observations[index];self.timeline_slider.blockSignals(True);self.timeline_slider.setValue(index);self.timeline_slider.blockSignals(False);self.event_position.setText(f"{index+1} / {len(self.observations)}");self.inspector.setPlainText(json.dumps(e,indent=2,ensure_ascii=False))
-        if e["kind"]=="observation":self.show_image(self.shot,e["payload"]["screenshot"])
-        else:self.shot.clear();self.shot.setText("No screenshot for this event")
+    def select_state(self, state):
+        if state in self.state_rows:
+            self.timeline.setCurrentRow(self.state_rows[state])
+
+    def select_event(self, index):
+        has_event = 0 <= index < len(self.observations)
+        self.event_tracks.set_current(index)
+        self.play_btn.setEnabled(len(self.observations) > 1)
+        self.previous_btn.setEnabled(index > 0)
+        self.next_btn.setEnabled(has_event and index < len(self.observations) - 1)
+        self.timeline_slider.setEnabled(bool(self.observations))
+        self.capture_generation += 1
+        self.capture_pool.clear()
+        self.capture_targets = {}
+        for view in (self.shot, self.before_capture, self.after_capture, self.before_thumbnail, self.after_thumbnail):
+            view.clear()
+            view.setText("No capture for this event" if has_event else "No capture selected")
+        self.evidence_path.blockSignals(True)
+        self.evidence_path.setCurrentRow(-1)
+        self.evidence_path.blockSignals(False)
+        self.evidence_graph.highlight(None)
+        if not has_event:
+            self.event_position.setText("0 / 0")
+            self.event_type.setText("No event selected")
+            self.event_meta.clear()
+            self.event_summary.clear()
+            self.capture_caption.setText("Recorded screenshots")
+            return
+
+        event = self.observations[index]
+        kind, payload = event["kind"], event["payload"]
+        self.timeline_slider.blockSignals(True)
+        self.timeline_slider.setValue(index)
+        self.timeline_slider.blockSignals(False)
+        self.event_position.setText(f"{index + 1} / {len(self.observations)}")
+        self.inspector.setPlainText(json.dumps(event, indent=2, ensure_ascii=False))
+        title = kind.replace("_", " ").capitalize()
+        if kind == "verdict":
+            title = "Contract " + payload.get("outcome", "unknown").replace("_", " ")
+        if kind == "finding":
+            title = payload.get("severity", "").title() + " finding"
+        self.event_type.setText(title)
+        try:
+            stamp = datetime.fromtimestamp(event["timestamp"]).astimezone().strftime("%H:%M:%S.%f")[:-3]
+            time_label = f"{stamp} local host time"
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            time_label = "Host timestamp unavailable"
+        self.event_meta.setText(f'Event {event["seq"]:03d}  ·  {time_label}')
+        details = []
+        for key, caption in (("expected", "Expected"), ("actual", "Observed"), ("detail", "Finding"),
+                             ("reason", "Reason"), ("type", "Action or finding"), ("step", "Step")):
+            if key in payload:
+                value = str(payload[key])
+                details.append(f"{caption}  {value[:450]}{'…' if len(value) > 450 else ''}")
+        self.event_summary.setText("\n\n".join(details) if details else "Open Raw event to inspect the ledger payload.")
+
+        capture_row = index if kind == "observation" else next(
+            (row for row in reversed(self.observation_rows) if row < index and
+             self.observations[row]["payload"].get("hierarchy") == payload.get("evidence")), None
+        ) if payload.get("evidence") else None
+        if capture_row is None:
+            self.capture_caption.setText("This event has no linked screenshot")
+            return
+        observation = self.observations[capture_row]["payload"]
+        path_row = self.observation_rows.index(capture_row)
+        self.evidence_path.blockSignals(True)
+        self.evidence_path.setCurrentRow(path_row)
+        self.evidence_path.blockSignals(False)
+        self.evidence_graph.highlight(observation["state"])
+        self.capture_caption.setText(f'Recorded step {observation["step"]}  ·  state {observation["state"][:8]}')
+        if self.stack.currentIndex() != self.pages["Evidence Theater"]:
+            return
+        earlier = self.observations[self.observation_rows[path_row - 1]]["payload"] if path_row else {}
+        selected_digest = observation.get("screenshot")
+        previous_digest = earlier.get("screenshot")
+        for view, digest in ((self.shot, selected_digest), (self.after_capture, selected_digest),
+                             (self.after_thumbnail, selected_digest), (self.before_capture, previous_digest),
+                             (self.before_thumbnail, previous_digest)):
+            if digest:
+                self.capture_targets.setdefault(digest, []).append(view)
+                view.setText("Loading recorded capture…")
+        if self.capture_targets:
+            self.capture_pool.start(CaptureDecode(self.store, self.capture_generation, tuple(self.capture_targets),
+                                                  self.captures_decoded))
+
+    @Slot(int, object)
+    def apply_capture_previews(self, generation, results):
+        if generation != self.capture_generation:
+            return
+        for digest, result in results.items():
+            for target in self.capture_targets.get(digest, ()):
+                if isinstance(result, str):
+                    target.setText("Evidence unavailable: " + result)
+                else:
+                    target.set_capture(QPixmap.fromImage(result))
 
     def update_release(self):
         if self.selected_run:
@@ -1012,19 +1433,39 @@ class Studio(QMainWindow):
         if self.worker and self.worker.isRunning():
             QMessageBox.information(self,"Worker active","Request cancellation and wait for the current bounded command to finish before closing.")
             event.ignore()
-        else:event.accept()
+        else:
+            self.capture_pool.clear()
+            event.accept()
 
 def main():
     app = create_application(sys.argv)
-    w = Studio()
-    w.show()
-    if "--smoke" in sys.argv:
-        w.ensurePolished()
-        for widget in (w.nav["Launchpad"], w.home_latest):
+    if "--smoke" not in sys.argv:
+        window = Studio()
+        window.show()
+        return app.exec()
+
+    with TemporaryDirectory(prefix="aegis-smoke-") as workspace:
+        window = Studio(workspace)
+        window.show()
+        app.processEvents()
+        if window.launchpad_surface.art.isNull():
+            raise RuntimeError("Launchpad artwork is missing from the desktop package")
+        for widget in (window.nav["Launchpad"], window.home_latest):
             widget.ensurePolished()
             verify_text_rendering(widget.font())
+        capture_directory = os.environ.get("AEGIS_SMOKE_CAPTURE")
+        if capture_directory:
+            output = Path(capture_directory)
+            output.mkdir(parents=True, exist_ok=True)
+            for page in ("Launchpad", "Evidence Theater"):
+                window.go(page)
+                app.processEvents()
+                name = page.lower().replace(" ", "-") + ".png"
+                if not window.grab().save(str(output / name)):
+                    raise RuntimeError(f"Could not save smoke capture {name}")
         QTimer.singleShot(300, app.quit)
-    return app.exec()
+        return app.exec()
+
 
 if __name__=="__main__":
     raise SystemExit(main())

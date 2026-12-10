@@ -1,8 +1,7 @@
-"""Native, reference-led launchpad. Artwork is procedural; charts use ledger data."""
-import math
-import random
+"""Launchpad artwork and charts drawn behind native controls."""
+from pathlib import Path
 from PySide6.QtCore import Qt,QPointF,QRectF
-from PySide6.QtGui import QColor,QPainter,QPainterPath,QPen,QBrush,QLinearGradient,QRadialGradient,QFont,QPixmap
+from PySide6.QtGui import QColor,QPainter,QPainterPath,QPen,QBrush,QLinearGradient,QFont,QPixmap
 from PySide6.QtWidgets import QWidget
 
 def font(family,size,weight=QFont.Weight.Normal):
@@ -20,68 +19,64 @@ class BrandMark(QWidget):
         p.end()
 
 class Atmosphere(QWidget):
-    """A painted landscape behind native content, never a screenshot of the UI."""
+    """Original artwork behind the Launchpad controls."""
+
     def __init__(self):
-        super().__init__();self.cache=QPixmap()
-        self.setObjectName("atmosphere");self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground,False)
-    def paintEvent(self,event):
-        w,h=self.width(),self.height()
-        if w<=0 or h<=0:return
-        if self.cache.size()!=self.size():
-            self.cache=QPixmap(self.size());self.cache.fill(QColor("#0b1120"))
-            p=QPainter(self.cache);p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            sky=QLinearGradient(0,0,w,h*.8);sky.setColorAt(0,QColor("#10192b"));sky.setColorAt(.5,QColor("#121b30"));sky.setColorAt(1,QColor("#090d18"));p.fillRect(self.rect(),sky)
-            def glow(x,y,r,c,alpha):
-                g=QRadialGradient(QPointF(x,y),max(1,r));v=QColor(c);v.setAlpha(alpha);g.setColorAt(0,v);v.setAlpha(0);g.setColorAt(1,v);p.fillRect(self.rect(),g)
-            glow(w*.57,24,w*.34,"#c4657b",102);glow(w*.20,h*.38,w*.4,"#4734a2",44);glow(w*.92,h*.92,w*.40,"#6634c9",62)
-            # The lit crescent is behind the ridge, rather than a foreground decoration.
-            p.setPen(Qt.PenStyle.NoPen)
-            sun=QLinearGradient(0,-70,0,180);sun.setColorAt(0,QColor("#f0b4a6"));sun.setColorAt(1,QColor("#a84c72"))
-            p.setBrush(sun);p.drawEllipse(QRectF(w*.42,-178,w*.23,300));p.setBrush(QColor("#1f2036"));p.drawEllipse(QRectF(w*.395,-194,w*.23,300))
-            rng=random.Random(81);top= min(330,h*.47)
-            peaks=[(.25,.83),(.31,.70),(.37,.74),(.43,.49),(.47,.56),(.53,.28),(.57,.36),(.60,.11),(.64,.27),(.68,.23),(.72,.48),(.78,.32),(.84,.65),(.92,.58),(1,.78)]
-            points=[]
-            for (x,y),(xx,yy) in zip(peaks,peaks[1:]):
-                for j in range(11):
-                    t=j/11;points.append((w*(x+(xx-x)*t),top*(y+(yy-y)*t)+rng.uniform(-4,4)*math.sin(math.pi*t)))
-            points.append((w,top*.78))
-            ridge=QPainterPath(QPointF(*points[0]))
-            for x,y in points[1:]:ridge.lineTo(x,y)
-            ridge.lineTo(w,top*1.19);ridge.lineTo(w*.25,top*1.19);ridge.closeSubpath()
-            rock=QLinearGradient(0,0,0,top*1.2);rock.setColorAt(0,QColor("#15172e"));rock.setColorAt(.56,QColor("#0b1830"));rock.setColorAt(1,QColor("#15243a"));p.fillPath(ridge,rock)
-            p.save();p.setClipPath(ridge)
-            # Many narrow, irregular facets make the relief read as rock instead of flat triangles.
-            for i,(x,y) in enumerate(points[::2]):
-                length=rng.uniform(35,130);dx=rng.uniform(-75,36)
-                a=QPainterPath(QPointF(x,y));a.lineTo(x+dx-12,y+length*.55);a.lineTo(x+dx*1.8,y+length);a.lineTo(x+8,y+length*.40);a.closeSubpath()
-                c=QColor(rng.choice(["#252743","#35334e","#524058","#76506b","#b66d80","#d88890"]));c.setAlpha(rng.randint(30,155));p.fillPath(a,c)
-                p.setPen(QPen(QColor(209,139,154,rng.randint(35,105)),.8));p.drawLine(QPointF(x,y),QPointF(x+dx*.5,y+length*.55))
-            p.restore()
-            for i in range(15):
-                glow(w*(.32+i*.045),top*(.80+rng.uniform(-.08,.25)),w*.09,"#4f4277",rng.randint(24,48))
-            veil=QLinearGradient(0,0,w*.69,0);veil.setColorAt(0,QColor(12,19,34,255));veil.setColorAt(.37,QColor(12,19,34,239));veil.setColorAt(.78,QColor(12,19,34,20));veil.setColorAt(1,QColor(12,19,34,0));p.fillRect(QRectF(0,0,w,top*1.2),veil)
-            fade=QLinearGradient(0,top*.55,0,top*1.22);fade.setColorAt(0,QColor(11,17,32,0));fade.setColorAt(1,QColor(11,17,32,255));p.fillRect(QRectF(0,top*.55,w,top*.8),fade)
-            p.end()
-        p=QPainter(self);p.drawPixmap(0,0,self.cache);p.end()
+        super().__init__()
+        self.art = QPixmap(str(Path(__file__).with_name("assets") / "launchpad-ridge.jpg"))
+        self.setObjectName("atmosphere")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        ground = QColor("#0b1120")
+        painter.fillRect(self.rect(), ground)
+        if not self.art.isNull():
+            width = self.width() * .91
+            height = width * self.art.height() / self.art.width()
+            left = -width * .12
+            top = -height * .12
+            painter.drawPixmap(QRectF(left, top, width, height), self.art, QRectF(self.art.rect()))
+            bottom = QLinearGradient(0, height * .26, 0, height + top)
+            bottom.setColorAt(0, QColor(11, 17, 32, 0))
+            bottom.setColorAt(.55, QColor(11, 17, 32, 125))
+            bottom.setColorAt(1, ground)
+            painter.fillRect(QRectF(0, height * .26, width, height), bottom)
+            edge = QLinearGradient(left + width * .83, 0, left + width, 0)
+            edge.setColorAt(0, QColor(11, 17, 32, 0))
+            edge.setColorAt(1, ground)
+            painter.fillRect(QRectF(left + width * .83, 0, width * .17 + 1, height), edge)
+        painter.end()
+
 
 class EvidenceChart(QWidget):
     def __init__(self,kind):
-        super().__init__();self.kind=kind;self.rows=[];self.setMinimumHeight(100)
+        super().__init__();self.kind=kind;self.rows=[];self.setMinimumHeight(108)
         self.setAccessibleName("No recorded campaign data")
     def set_rows(self,rows):
         self.rows=rows[-14:];self.setAccessibleName(self.kind+"; "+str(len(self.rows))+" recorded campaigns; "+str(self.rows));self.update()
     def paintEvent(self,event):
         p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing);w,h=self.width(),self.height()
-        left=35;right=max(left+1,w-10);top=12;bottom=max(top+1,h-23)
+        left=34;right=max(left+1,w-26);top=12;bottom=max(top+1,h-23)
         p.setFont(font("Segoe UI",10));p.setPen(QColor("#a7b0c6"))
         if self.kind=="observations":
             values=[r["observations"] for r in self.rows];maxval=max(1,max(values,default=1));colors=["#b298ff"]
         else:
             keys=["low","medium","high","critical","other"];values=[sum(r[k] for k in keys) for r in self.rows];maxval=max(1,max(values,default=1));colors=["#648de8","#e6be63","#e68d63","#f47384","#a0a7bc"]
-        for i in range(5):
-            y=bottom-(bottom-top)*i/4;p.setPen(QPen(QColor(111,124,163,43),1));p.drawLine(QPointF(left,y),QPointF(right,y));p.setPen(QColor("#a1a9c0"));p.drawText(QRectF(0,y-8,left-6,16),Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter,str(round(maxval*i/4,1)).removesuffix(".0"))
         if not self.rows:
-            p.setPen(QColor("#a7afc6"));p.drawText(QRectF(left,top,right-left,bottom-top),Qt.AlignmentFlag.AlignCenter,"No recorded campaigns");p.end();return
+            p.setPen(QColor("#a7afc6"))
+            p.drawText(QRectF(0, top, w, bottom - top), Qt.AlignmentFlag.AlignCenter,
+                       "No recorded campaigns")
+            p.end()
+            return
+        for value in sorted({round(maxval * i / 4) for i in range(5)}):
+            y = bottom - (bottom - top) * value / maxval
+            p.setPen(QPen(QColor(111, 124, 163, 43), 1))
+            p.drawLine(QPointF(left, y), QPointF(right, y))
+            p.setPen(QColor("#a1a9c0"))
+            p.drawText(QRectF(0, y - 8, left - 6, 16),
+                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, str(value))
         n=len(values);xs=[left+(right-left)*(i/max(1,n-1)) for i in range(n)]
         if n==1:xs=[(left+right)/2]
         def y(v):return bottom-(bottom-top)*v/maxval
@@ -111,10 +106,10 @@ class ReadinessRing(QWidget):
     def __init__(self):
         super().__init__();self.setMinimumSize(130,142);self.setAccessibleName("Release readiness not certified; no aggregate readiness score")
     def paintEvent(self,event):
-        p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing);s=min(self.width()-18,self.height()-15,205);x=(self.width()-s)/2;y=6
+        p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing);s=min(self.width()-18,self.height()-5,205);x=(self.width()-s)/2;y=(self.height()-s)/2
         rect=QRectF(x,y,s,s);ring=rect.adjusted(9,9,-9,-9)
-        p.setPen(QPen(QColor("#343d56"),12,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap));p.drawArc(ring,218*16,-256*16)
+        p.setPen(QPen(QColor("#343d56"),12,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap));p.drawArc(ring,220*16,-260*16)
         g=QLinearGradient(x,y,x+s,y+s);g.setColorAt(0,QColor("#3e8d8b"));g.setColorAt(.5,QColor("#656b9b"));g.setColorAt(1,QColor("#8261ae"))
-        p.setPen(QPen(QBrush(g),10,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap));p.drawArc(ring,218*16,-256*16)
+        p.setPen(QPen(QBrush(g),10,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap));p.drawArc(ring,220*16,-260*16)
         p.setPen(QColor("#f4f0ff"));p.setFont(font("Georgia",37));p.drawText(QRectF(x,y+s*.24,s,s*.44),Qt.AlignmentFlag.AlignCenter,"—")
         p.setPen(QColor("#b8c5d8"));p.setFont(font("Segoe UI",11));p.drawText(QRectF(x,y+s*.64,s,24),Qt.AlignmentFlag.AlignCenter,"Not certified");p.end()

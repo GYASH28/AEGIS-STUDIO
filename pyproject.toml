@@ -19,3 +19,6 @@ aegis-studio = "aegis.desktop:main"
 
 [tool.setuptools.packages.find]
 include = ["aegis*"]
+
+[tool.setuptools.package-data]
+aegis = ["assets/*.jpg"]

@@ -131,10 +131,13 @@ class Store:
         self.get(digest)
         return digest
 
-    def get(self, digest):
+    def get(self, digest, *, max_bytes=None):
         if len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):
             raise ValueError("Invalid evidence digest")
-        data = (self.blobs / digest).read_bytes()
+        with (self.blobs / digest).open("rb") as stream:
+            data = stream.read() if max_bytes is None else stream.read(max_bytes + 1)
+        if max_bytes is not None and len(data) > max_bytes:
+            raise ValueError("Evidence exceeds the preview byte limit")
         if hashlib.sha256(data).hexdigest()!=digest:
             raise ValueError("Evidence integrity check failed")
         return data

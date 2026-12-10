@@ -23,7 +23,7 @@ An interrupted process leaves a locked active run. Only once you have independen
 
 ## Build and verification
 
-`python -m unittest discover -s tests -v` exercises core contracts with a fake transport; desktop smoke checks require the desktop extra. CI builds unsigned standalone desktop directories, not signed installers. Install the Android SDK separately. No unknown APKs on personal devices. See [engineering constraints](docs/ENGINEERING.md).
+`python -m unittest discover -s tests -v` exercises core contracts with a fake transport; desktop smoke checks require the desktop extra. CI builds unsigned standalone desktop directories, not signed installers. Install the Android SDK separately. No unknown APKs on personal devices. See [engineering constraints](docs/ENGINEERING.md) and the [continuation acceptance record](docs/CONTINUATION.md).
 
 The native workspaces are native and use real local data. Advanced visual/performance/security oracles, cloud/device-farm adapters, AI, automatic repairs and comparative benchmarking are not implemented yet. No invented readiness percentages. No guarantee of complete coverage.
 
