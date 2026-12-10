@@ -6,11 +6,11 @@ from pathlib import Path
 import zipfile
 import hashlib
 import re
-from .store import evidence_refs
+from .store import evidence_refs, chain_status
 
 def export_bundle(store,run,destination):
     report=store.report(run)
-    if not report["evidence_integrity"]:
+    if not report["evidence_integrity"] or report.get("ledger_integrity")=="mismatch":
         raise ValueError("Corrupted or missing evidence; export refused")
     if report["run"]["state"]=="running":
         raise ValueError("Wait for the run to finish before exporting")
@@ -57,6 +57,8 @@ def verify_bundle(path):
             raise ValueError("Event sequence mismatch")
         if events[0]["kind"]!="started" or events[-1]["kind"]!="finished" or events[-1]["payload"]["state"]!=report["run"]["state"]:
             raise ValueError("Bundle terminal state mismatch")
+        ledger=chain_status(events)
+        if ledger=="mismatch" or report.get("ledger_integrity",ledger)!=ledger:raise ValueError("Ledger chain mismatch")
         refs=set(evidence_refs(events))
         if refs!=set(manifest["sha256"]) or set(names)!={"report.json","manifest.json"}|{"blobs/"+d for d in refs}:
             raise ValueError("Bundle evidence inventory mismatch")
@@ -66,4 +68,4 @@ def verify_bundle(path):
                 while chunk:=src.read(1024*1024):h.update(chunk)
             if h.hexdigest()!=digest:raise ValueError("Evidence digest mismatch")
         return {"run":manifest["run"],"verified_blobs":len(refs),"integrity":"verified",
-                "authenticity":"not_authenticated","scope":"Checks internal consistency, not authorship or truth of original observations"}
+                "ledger_integrity":ledger,"authenticity":"not_authenticated","scope":"Checks internal consistency, not authorship or truth of original observations"}

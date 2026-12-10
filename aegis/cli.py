@@ -10,6 +10,7 @@ from .replay import replay
 from .matrix import campaign
 from .security import audit
 from .benchmark import evaluate
+from .ownership import device_lock
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="aegis")
@@ -88,7 +89,9 @@ def main(argv=None):
         elif args.command=="bundle":
             result={"bundle":str(export_bundle(store,args.run,args.destination))}
         elif args.command=="recover":
-            store.finish(args.run,"interrupted","Operator confirmed worker stopped; reset test device before reuse")
+            serial=store.report(args.run)["run"]["serial"]
+            with device_lock(serial):
+                store.finish(args.run,"interrupted","Operator confirmed worker stopped; reset test device before reuse")
             result=store.report(args.run)
         else:
             result=store.report(args.run)

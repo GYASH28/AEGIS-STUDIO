@@ -43,3 +43,6 @@ The 15 native workspaces now include same-size exact screenshot comparison, coll
 
 ### Static security and initial benchmark
 Use Android SDK apksigner (https://developer.android.com/tools/apksigner) and manifest inspection aligned with OWASP MASTG (https://mas.owasp.org/MASTG/techniques/android/MASTG-TECH-0150/). Only explicit attributes are interpreted; defaults, runtime data handling, network and authorization remain unverified. Seeded logic and crash APKs are owned fixtures for controlled known-defect tests. The benchmark reports counts, uncertainty and unknowns; not competitor superiority or blind-discovery recall.
+
+### Reliability hardening
+A per-host/per-user advisory file lock serializes AEGIS device ownership across workspaces and releases on worker process exit. Other ADB clients and OS users are not controlled. SQLite report reads use a consistent snapshot; new event sequences carry SHA-256 predecessor seals. Legacy sequences remain unsealed. This detects accidental modification but is not a signature or defense against an attacker who can rewrite both the ledger and hashes. Interrupted runs still require explicit recovery; no implicit device reset.

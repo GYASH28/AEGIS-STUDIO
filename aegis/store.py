@@ -8,6 +8,24 @@ import time
 import uuid
 from contextlib import contextmanager
 
+ZERO_HASH="0"*64
+
+def event_digest(row,previous):
+    fields={k:row[k] for k in ("run_id","seq","timestamp","kind","payload")}
+    data=json.dumps({"previous":previous,"event":fields},sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+def chain_status(events):
+    if not events:return "unsealed"
+    sealed=[e for e in events if e.get("event_hash")]
+    if not sealed:return "unsealed"
+    if len(sealed)!=len(events):return "mismatch"
+    previous=ZERO_HASH
+    for e in events:
+        if e.get("previous_hash")!=previous or e.get("event_hash")!=event_digest(e,previous):return "mismatch"
+        previous=e["event_hash"]
+    return "verified"
+
 TERMINAL = {"observed", "failed", "inconclusive", "cancelled", "interrupted"}
 
 def evidence_refs(events):
@@ -23,9 +41,9 @@ def evidence_refs(events):
 class Store:
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
+        self.root.mkdir(mode=0o700,parents=True, exist_ok=True)
         self.blobs = self.root / "blobs"
-        self.blobs.mkdir(exist_ok=True)
+        self.blobs.mkdir(mode=0o700,exist_ok=True)
         with self.db() as c:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript("""
@@ -38,6 +56,9 @@ class Store:
                 run_id TEXT NOT NULL REFERENCES runs(id), seq INTEGER NOT NULL,
                 timestamp REAL NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL,
                 PRIMARY KEY(run_id,seq));
+            CREATE TABLE IF NOT EXISTS event_seals(
+                run_id TEXT NOT NULL, seq INTEGER NOT NULL, previous_hash TEXT NOT NULL, event_hash TEXT NOT NULL,
+                PRIMARY KEY(run_id,seq), FOREIGN KEY(run_id,seq) REFERENCES events(run_id,seq));
             CREATE TABLE IF NOT EXISTS rules(
                 id TEXT NOT NULL, revision INTEGER NOT NULL, title TEXT NOT NULL,
                 body TEXT NOT NULL, status TEXT NOT NULL, created REAL NOT NULL,
@@ -57,8 +78,15 @@ class Store:
             c.close()
 
     def _event(self, c, run, kind, payload):
-        c.execute("INSERT INTO events SELECT ?, COALESCE(MAX(seq),0)+1,?,?,? FROM events WHERE run_id=?",
-                  (run,time.time(),kind,json.dumps(payload,ensure_ascii=False),run))
+        seq=c.execute("SELECT COALESCE(MAX(seq),0)+1 FROM events WHERE run_id=?",(run,)).fetchone()[0]
+        timestamp=time.time()
+        c.execute("INSERT INTO events VALUES(?,?,?,?,?)",(run,seq,timestamp,kind,json.dumps(payload,ensure_ascii=False),))
+        previous=c.execute("SELECT event_hash FROM event_seals WHERE run_id=? AND seq=?",(run,seq-1)).fetchone()
+        # Legacy unsealed runs remain unsealed; do not retrofit historical trust.
+        if seq==1 or previous:
+            prior=previous[0] if previous else ZERO_HASH
+            row={"run_id":run,"seq":seq,"timestamp":timestamp,"kind":kind,"payload":payload}
+            c.execute("INSERT INTO event_seals VALUES(?,?,?,?)",(run,seq,prior,event_digest(row,prior)))
 
     def start(self, serial, package, spec):
         run = uuid.uuid4().hex
@@ -115,25 +143,30 @@ class Store:
         with self.db() as c:
             return [dict(r) for r in c.execute("SELECT * FROM runs ORDER BY created DESC")]
 
-    def events(self, run):
-        with self.db() as c:
-            result = [dict(r) for r in c.execute("SELECT * FROM events WHERE run_id=? ORDER BY seq",(run,))]
-        for row in result:
-            row["payload"] = json.loads(row["payload"])
+    def _events(self,c,run):
+        result=[dict(r) for r in c.execute("""SELECT e.*,s.previous_hash,s.event_hash FROM events e
+                LEFT JOIN event_seals s ON s.run_id=e.run_id AND s.seq=e.seq
+                WHERE e.run_id=? ORDER BY e.seq""",(run,))]
+        for row in result:row["payload"]=json.loads(row["payload"])
         return result
 
-    def report(self, run):
-        item = next((r for r in self.runs() if r["id"]==run),None)
-        if not item:
-            raise ValueError("Unknown run")
-        item["spec"] = json.loads(item["spec"])
-        events = self.events(run)
+    def events(self,run):
+        with self.db() as c:return self._events(c,run)
+
+    def report(self,run):
+        with self.db() as c:
+            c.execute("BEGIN")
+            row=c.execute("SELECT * FROM runs WHERE id=?",(run,)).fetchone()
+            if not row:raise ValueError("Unknown run")
+            item=dict(row);events=self._events(c,run)
+        item["spec"]=json.loads(item["spec"])
         integrity = True
         try:
             for digest in set(evidence_refs(events)):self.get(digest)
         except (OSError,ValueError,KeyError,TypeError):
             integrity=False
         return {"schema":1,"run":item,"events":events,"evidence_integrity":integrity,
+                "ledger_integrity":chain_status(events),
                 "release_gate":"not_certified","reason":"Exploration is not comprehensive release verification"}
 
     def save_rule(self,title,body):

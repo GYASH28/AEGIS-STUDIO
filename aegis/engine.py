@@ -11,6 +11,7 @@ import tempfile
 import shutil
 from .oracle import visible_text
 from .planner import novelty,model_choice,MODEL
+from .ownership import device_lock
 from .diagnostics import collect,parse_density,accessibility_hints
 from .adb import BridgeError, package_name, serial_name, inspect_apk, parse_nodes, actions_for
 
@@ -70,7 +71,12 @@ def record_crash(bridge,spec,store,event,since):
     event("diagnostic",payload)
     return bool(matching)
 
-def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=inspect_apk, *, replay_actions=None, source_run=None, expected_device=None, expected_apk_digest=None):
+def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=inspect_apk, **options):
+    spec.validate()
+    with device_lock(spec.serial):
+        return _execute(spec,store,bridge,cancel,notify,inspector,**options)
+
+def _execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=inspect_apk, *, replay_actions=None, source_run=None, expected_device=None, expected_apk_digest=None):
     spec.validate()
     cancel = cancel or threading.Event()
     metadata = asdict(spec)
@@ -264,7 +270,10 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
             except Exception:
                 pass  # Unknown remains inconclusive.
     finally:
-        if staged is not None:staged.cleanup()
+        if staged is not None:
+            try:staged.cleanup()
+            except OSError:
+                state,reason="inconclusive","Private staging cleanup failed; inspect temporary files"
     store.finish(run,state,reason)
     notify({"run":run,"kind":"finished","payload":{"state":state,"reason":reason}})
     return run
