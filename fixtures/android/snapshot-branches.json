@@ -1,0 +1,17 @@
+[
+  {
+    "name": "Normal increment",
+    "scenario": "baseline",
+    "expected_text": "AEGIS fixture: 1"
+  },
+  {
+    "name": "Resume",
+    "scenario": "background_resume",
+    "expected_text": "AEGIS fixture: 1"
+  },
+  {
+    "name": "Restart",
+    "scenario": "process_restart",
+    "expected_text": "AEGIS fixture: 0"
+  }
+]

@@ -1,0 +1,90 @@
+name: AEGIS Verification
+on:
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install .
+      - run: python -m compileall -q aegis
+      - run: python -m unittest discover -s tests -v
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - if: runner.os == 'Linux'
+        name: Install Qt runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xkb1 libxcb-shape0
+      - run: python -m pip install ".[desktop,package]"
+      - run: python -c "from PySide6.QtWidgets import QApplication; from aegis.desktop import Studio"
+      - run: python -m unittest discover -s tests -v
+      - run: python -m PyInstaller --noconfirm --onedir --windowed --name AEGIS-Studio desktop_entry.py
+      - if: runner.os == 'Windows'
+        run: |
+          $p = Start-Process -FilePath .\dist\AEGIS-Studio\AEGIS-Studio.exe -ArgumentList '--smoke' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+      - if: runner.os == 'Linux'
+        run: ./dist/AEGIS-Studio/AEGIS-Studio --smoke
+      - if: runner.os == 'Windows'
+        name: Build per-user Windows installer (unsigned)
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          & $compiler installer\aegis.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - if: runner.os == 'Windows'
+        name: Install, launch and uninstall setup in a test directory
+        run: |
+          $setup = Get-ChildItem installer\output\*.exe | Select-Object -First 1
+          $target = Join-Path $env:RUNNER_TEMP "AEGIS-Setup-Test"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$target`"") -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          $p = Start-Process -FilePath (Join-Path $target 'AEGIS-Studio.exe') -ArgumentList '--smoke' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          $p = Start-Process -FilePath (Join-Path $target 'unins000.exe') -ArgumentList '/VERYSILENT' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: AEGIS-Studio-Windows-Setup-unsigned
+          path: installer/output/*.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-ui-${{ runner.os }}
+          path: build/ui-verification/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AEGIS-Studio-${{ runner.os }}-unsigned
+          path: dist/AEGIS-Studio/
+          if-no-files-found: error
