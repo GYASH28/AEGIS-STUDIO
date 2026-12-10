@@ -6,6 +6,7 @@ from .adb import Bridge, inspect_apk, doctor
 from .engine import RunSpec, execute
 from .store import Store
 from .bundle import export_bundle
+from .replay import replay
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="aegis")
@@ -24,6 +25,11 @@ def main(argv=None):
     p.add_argument("--seed",type=int,default=42)
     p.add_argument("--expected-text",help="Exact target text required in final requested observation")
     p.add_argument("--diagnostics",action="store_true",help="Collect HWUI frame history, memory and accessibility screening")
+    p.add_argument("--authorized-test-device",action="store_true",required=True)
+    p = commands.add_parser("replay")
+    p.add_argument("source")
+    p.add_argument("--serial",required=True)
+    p.add_argument("--apk",required=True)
     p.add_argument("--authorized-test-device",action="store_true",required=True)
     p = commands.add_parser("report")
     p.add_argument("run")
@@ -48,6 +54,9 @@ def main(argv=None):
             run=execute(RunSpec(args.serial,args.package,args.apk,args.steps,args.seed,
                                 args.authorized_test_device,args.expected_text,args.diagnostics),store,Bridge())
             result=store.report(run)
+        elif args.command=="replay":
+            run=replay(store,Bridge(),args.source,args.serial,args.apk,args.authorized_test_device)
+            result=store.report(run)
         elif args.command=="bundle":
             result={"bundle":str(export_bundle(store,args.run,args.destination))}
         elif args.command=="recover":
@@ -56,7 +65,7 @@ def main(argv=None):
         else:
             result=store.report(args.run)
         print(json.dumps(result,indent=2))
-        if args.command=="run" and result["run"]["state"]!="observed":
+        if args.command in ("run","replay") and result["run"]["state"]!="observed":
             return 2
         return 0
     except Exception as exc:

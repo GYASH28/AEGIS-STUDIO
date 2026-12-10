@@ -7,6 +7,8 @@ import random
 import re
 import time
 import threading
+import tempfile
+import shutil
 from .oracle import visible_text
 from .diagnostics import collect,parse_density,accessibility_hints
 from .adb import BridgeError, package_name, serial_name, inspect_apk, parse_nodes, actions_for
@@ -40,11 +42,16 @@ def fingerprint(nodes, package):
                   n.get("checked",""),n.get("selected","")) for n in nodes if n.get("package")==package]
     return hashlib.sha256(json.dumps(signature).encode()).hexdigest()[:16]
 
-def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=inspect_apk):
+def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=inspect_apk, *, replay_actions=None, source_run=None, expected_device=None, expected_apk_digest=None):
     spec.validate()
     cancel = cancel or threading.Event()
     metadata = asdict(spec)
     metadata.pop("authorized")
+    if replay_actions is not None:
+        if len(replay_actions)!=spec.steps or not spec.apk or not source_run:
+            raise ValueError("Replay requires a matching APK and action budget")
+        metadata["replay_source"]=source_run
+    staged=None
     if spec.apk:
         path = Path(spec.apk).resolve()
         if inspector(path) != spec.package:
@@ -52,6 +59,8 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
         with path.open("rb") as f:
             metadata["apk_sha256"] = hashlib.file_digest(f,"sha256").hexdigest()
         metadata["apk"] = path.name
+        if expected_apk_digest and metadata["apk_sha256"]!=expected_apk_digest:
+            raise ValueError("APK no longer matches source run")
     run = store.start(spec.serial,spec.package,metadata)
     def event(kind, payload):
         store.append(run,kind,payload)
@@ -62,7 +71,10 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
     try:
         check()
         bridge.ready(spec.serial)
-        event("device",bridge.identity(spec.serial))
+        identity=bridge.identity(spec.serial)
+        event("device",identity)
+        if expected_device and any(identity.get(k)!=expected_device.get(k) for k in ("api","fingerprint")):
+            raise BridgeError("Replay device API or build fingerprint differs")
         # Device clock avoids stale crash logs from before this run.
         since = bridge.device(spec.serial,["shell","date","+%m-%d\\ %H:%M:%S.000"]).strip()
         if not re.fullmatch(r"\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.000",since):
@@ -70,12 +82,22 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
         check()
         if spec.apk:
             event("action",{"type":"fresh_install"})
-            if inspector(Path(spec.apk)) != spec.package:
-                raise BridgeError("APK changed before installation")
-            with Path(spec.apk).open("rb") as f:
-                if hashlib.file_digest(f,"sha256").hexdigest() != metadata["apk_sha256"]:
-                    raise BridgeError("APK content changed before installation")
-            bridge.install(spec.serial,spec.apk,spec.package)
+            # Private staging prevents a path substitution between hashing and installation.
+            staged=tempfile.TemporaryDirectory(prefix="aegis-apk-")
+            copied=Path(staged.name)/"target.apk"
+            with Path(spec.apk).open("rb") as src,copied.open("xb") as dst:
+                remaining=512*1024*1024
+                while chunk:=src.read(1024*1024):
+                    check()
+                    remaining-=len(chunk)
+                    if remaining<0:raise BridgeError("APK staging budget exceeded")
+                    dst.write(chunk)
+            if inspector(copied)!=spec.package:
+                raise BridgeError("Staged APK identity mismatch")
+            with copied.open("rb") as stream:
+                if hashlib.file_digest(stream,"sha256").hexdigest()!=metadata["apk_sha256"]:
+                    raise BridgeError("Staged APK digest mismatch")
+            bridge.install(spec.serial,copied,spec.package)
         elif not bridge.installed(spec.serial,spec.package):
             raise BridgeError("Package is not installed")
         check()
@@ -125,8 +147,9 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
                 event("heuristic",{"kind":"accessibility","step":i,"evidence":last_observation["hierarchy"],"hints":hints,"density":density,"scope":"Screening only; not TalkBack or accessibility certification"})
             if i==spec.steps:
                 break
-            candidates = [a for a in actions_for(nodes,spec.package) if (state,a) not in visited]
+            candidates = [a for a in actions_for(nodes,spec.package) if replay_actions is not None or (state,a) not in visited]
             if not candidates:
+                if replay_actions is not None:raise BridgeError("Replay diverged: no eligible target")
                 event("coverage_limit",{"reason":"No untried eligible visible action"})
                 break
             check()
@@ -136,9 +159,19 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
             fresh = parse_nodes(bridge.hierarchy(spec.serial))
             candidates = [a for a in candidates if a in actions_for(fresh,spec.package)]
             if not candidates:
+                if replay_actions is not None:raise BridgeError("Replay diverged before action")
                 event("coverage_limit",{"reason":"UI changed before action"})
                 break
-            chosen = rng.choice(candidates)
+            if replay_actions is not None:
+                expected=replay_actions[i]
+                if state!=expected.source_state or fingerprint(fresh,spec.package)!=state:
+                    raise BridgeError("Replay source state diverged")
+                matched=[a for a in candidates if a[:3]==(expected.x,expected.y,expected.resource) and (a[3] or a[4])==expected.label]
+                if len(matched)!=1:raise BridgeError("Replay selector not uniquely matched")
+                chosen=matched[0]
+                event("replay_match",{"step":i,"source_state":state})
+            else:
+                chosen = rng.choice(candidates)
             visited.add((state,chosen))
             event("action",{"type":"tap","x":chosen[0],"y":chosen[1],"resource":chosen[2],
                             "label":chosen[3] or chosen[4],"source_state":state})
@@ -179,6 +212,8 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
     except Exception as exc:
         state,reason="inconclusive",str(exc)[:1000]
         # A lost foreground may be a crash; preserve uncertainty rather than pass.
+    finally:
+        if staged is not None:staged.cleanup()
     store.finish(run,state,reason)
     notify({"run":run,"kind":"finished","payload":{"state":state,"reason":reason}})
     return run

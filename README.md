@@ -34,3 +34,6 @@ Run `aegis doctor` to locate Android SDK executables. Ctrl+K opens native worksp
 Use `--diagnostics` to collect actual HWUI frame history, memory PSS and heuristic accessibility screening. Availability is reported per collector; emulator metrics cannot certify hardware performance.
 
 The alpha now exposes 15 native workspaces. Visual Atelier compares same-size real captured screenshots, Motion Microscope shows optional observed frame history, Reproduction Studio exports manual action plans, Repair Review inspects local Git changes without modifying them, and Rulebook stores local draft/reviewed guidance. Full autonomous replay, AI repair and release certification remain unavailable.
+
+### Guarded replay
+`aegis replay RUN_ID --serial emulator-5554 --apk example.apk --authorized-test-device` replays local, integrity-checked recorded taps on a dedicated emulator with the same APK digest, API and build fingerprint. Reset the emulator yourself; the package must be absent. Replay stops on selector or state divergence. It does not reset backend state or claim atomic equivalence.

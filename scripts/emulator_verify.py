@@ -30,3 +30,13 @@ assert any(e["kind"]=="verdict" and e["payload"]["outcome"]=="pass" for e in rep
 
 assert {e["payload"]["kind"] for e in report["events"] if e["kind"]=="measurement"}=={"frame_stats","memory"}
 assert any(e["kind"]=="heuristic" for e in report["events"])
+
+# Dedicated CI fixture only: explicitly uninstall to prove a fresh replay.
+from aegis.replay import replay
+bridge.device(serial,["uninstall",pkg],timeout=60)
+replayed=replay(store,bridge,run,serial,apk,True)
+r=store.report(replayed)
+Path("build/android-evidence/replay.json").write_text(json.dumps(r,indent=2))
+assert r["run"]["state"]=="observed",r
+assert any(e["kind"]=="replay_match" for e in r["events"])
+assert any(e["kind"]=="verdict" and e["payload"]["outcome"]=="pass" for e in r["events"])
