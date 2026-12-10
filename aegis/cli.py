@@ -16,6 +16,7 @@ from .flows import load_flow
 from .external import capture_perfetto,export_trace,import_junit
 from .snapshots import snapshot_campaign, acknowledge_reset
 from .baselines import Baselines
+from .release import evaluate as evaluate_release, export_assessment
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="aegis")
@@ -83,6 +84,9 @@ def main(argv=None):
     p.add_argument("--serial",required=True)
     p.add_argument("--apk",required=True)
     p.add_argument("--authorized-test-device",action="store_true",required=True)
+    p = commands.add_parser("release", help="Evaluate the candidate against the local release policy")
+    p.add_argument("run")
+    p.add_argument("--export", help="Write the assessment to a new JSON file")
     p = commands.add_parser("report")
     p.add_argument("run")
     p = commands.add_parser("verify-bundle")
@@ -121,6 +125,10 @@ def main(argv=None):
             result=evaluate(json.loads(file.read_text()))
         elif args.command=="inspect":
             result={"package":inspect_apk(args.apk)}
+        elif args.command == "release":
+            result = evaluate_release(store, args.run)
+            if args.export:
+                export_assessment(result, args.export)
         elif args.command=="runs":
             result=store.runs()
         elif args.command=="run":
@@ -159,6 +167,8 @@ def main(argv=None):
             result=store.report(args.run)
         print(json.dumps(result,indent=2))
         if args.command in ("run","replay","trace") and result["run"]["state"]!="observed":
+            return 2
+        if args.command == "release" and result["decision"] != "policy_satisfied":
             return 2
         if args.command=="compare-baseline" and result["outcome"]!="within_threshold":return 2
         if args.command=="verify-repair" and result["outcome"]!="verified_for_contract":return 2

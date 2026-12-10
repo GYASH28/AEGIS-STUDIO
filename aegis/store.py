@@ -59,6 +59,13 @@ class Store:
             CREATE TABLE IF NOT EXISTS event_seals(
                 run_id TEXT NOT NULL, seq INTEGER NOT NULL, previous_hash TEXT NOT NULL, event_hash TEXT NOT NULL,
                 PRIMARY KEY(run_id,seq), FOREIGN KEY(run_id,seq) REFERENCES events(run_id,seq));
+            CREATE TABLE IF NOT EXISTS release_exceptions(
+                id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id),
+                policy TEXT NOT NULL, apk_sha256 TEXT NOT NULL, gate_id TEXT NOT NULL,
+                owner TEXT NOT NULL, reason TEXT NOT NULL, created REAL NOT NULL,
+                expires REAL NOT NULL, evidence_hash TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS release_exception_scope
+                ON release_exceptions(run_id, policy, apk_sha256);
             CREATE TABLE IF NOT EXISTS rules(
                 id TEXT NOT NULL, revision INTEGER NOT NULL, title TEXT NOT NULL,
                 body TEXT NOT NULL, status TEXT NOT NULL, created REAL NOT NULL,

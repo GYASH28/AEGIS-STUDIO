@@ -63,3 +63,13 @@ Checkpoint campaigns (experimental): `aegis snapshot-campaign --serial emulator-
 Visual baseline revisions: approve a specific capture from an observed, sealed APK run with `aegis approve-baseline NAME RUN --step 0 --threshold 0.1 --approve`; compare with `aegis compare-baseline NAME 1 CANDIDATE_RUN --step 0`. These commands require the desktop extra for image processing. Visual Atelier also exposes approval and comparison. Same package, step and device build required; changed pixels include dynamic content. Snapshot campaigns can be launched from Run Builder using a branch JSON manifest and explicit destructive-restore consent.
 
 A checkpoint operation quarantines the device across AEGIS workspaces until a confirmed successful final restore, or until you manually reset the disposable AVD and explicitly acknowledge with `aegis recover-checkpoint --serial emulator-5554 --confirm-manual-reset` in the original workspace. Recover any unfinished run first. This is advisory and does not control other ADB clients.
+
+### Release review
+
+Select a recorded campaign in Release Cockpit to see candidate integrity, recorded functional checks, and outstanding qualification. Gate evidence opens the corresponding ledger event. Local exception records are scoped to the run, APK, policy and expiry, and leave gate outcomes intact.
+
+```sh
+aegis --data ./evidence release RUN_ID --export assessment.json
+```
+
+The command exits with code 2 when required gates are unresolved or have failed. The assessment and its exceptions are local evidence records.

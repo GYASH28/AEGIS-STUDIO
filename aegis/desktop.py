@@ -21,6 +21,7 @@ from .visual import compare_png
 from .replay import replay
 from .security import audit
 from .repair import verify_candidate,check_patch
+from .release_view import ReleaseCockpit
 from .flows import load_flow
 from .external import capture_perfetto,export_trace,import_junit
 from .baselines import Baselines
@@ -1086,16 +1087,23 @@ class Studio(QMainWindow):
         pl.addWidget(button("Refresh device inventory",self.discover,True));l.addWidget(p,1)
 
     def build_release(self):
-        l=self.page("Release Cockpit","Evidence-based gates • no synthetic quality score")
-        p,pl=panel("Release decision")
-        self.release_state=label("NOT CERTIFIED","metric");pl.addWidget(self.release_state)
-        self.release_detail=label("A bounded smoke or exploration run cannot establish release readiness.","muted");pl.addWidget(self.release_detail)
-        for name in ("Semantic correctness","Physical-device performance","Accessibility","Security verification","Full regression coverage"):
-            pl.addWidget(label("○  "+name+" — not verified"))
-        l.addWidget(p)
-        p,pl=panel("APK security screening")
-        self.audit_text=QPlainTextEdit();self.audit_text.setReadOnly(True);self.audit_text.setPlaceholderText("Choose an authorized APK for local manifest and signature inspection.");pl.addWidget(self.audit_text,1)
-        row=QHBoxLayout();row.addWidget(button("Inspect APK signature & manifest",self.audit_apk,True));row.addWidget(button("Import external JUnit XML",self.import_tests));pl.addLayout(row);l.addWidget(p,1)
+        layout = self.page("Release Cockpit", "Review the evidence required to release a specific candidate.")
+        self.release_cockpit = ReleaseCockpit(self.store, self.audit_apk, self.import_tests, self.open_release_event)
+        self.release_state = self.release_cockpit.decision
+        self.audit_text = self.release_cockpit.audit_text
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(self.release_cockpit)
+        layout.addWidget(scroll, 1)
+
+    def open_release_event(self, run, sequence):
+        if run != self.selected_run:
+            return
+        self.go("Evidence Theater")
+        index = next((index for index, event in enumerate(self.observations) if event["seq"] == sequence), None)
+        if index is not None:
+            self.timeline.setCurrentRow(index)
 
     def import_tests(self):
         path,_=QFileDialog.getOpenFileName(self,"Import external Android or Gradle test report","","JUnit XML (*.xml)")
@@ -1241,8 +1249,15 @@ class Studio(QMainWindow):
         rid=self.global_run.currentData()
         if rid and hasattr(self,"run_select"):self.run_select.setCurrentIndex(self.run_select.findData(rid))
 
-    def run_changed(self,*args):
-        self.selected_run=self.run_select.currentData();self.global_run.blockSignals(True);self.global_run.setCurrentIndex(self.global_run.findData(self.selected_run));self.global_run.blockSignals(False);self.load_selected();self.update_home_context()
+    def run_changed(self, *args):
+        self.selected_run = self.run_select.currentData()
+        self.global_run.blockSignals(True)
+        self.global_run.setCurrentIndex(self.global_run.findData(self.selected_run))
+        self.global_run.blockSignals(False)
+        self.load_selected()
+        self.update_home_context()
+        if self.stack.currentIndex() == self.pages["Release Cockpit"]:
+            self.update_release()
 
     def load_selected(self):
         self.stop_playback()
@@ -1413,11 +1428,7 @@ class Studio(QMainWindow):
                     target.set_capture(QPixmap.fromImage(result))
 
     def update_release(self):
-        if self.selected_run:
-            r=self.store.report(self.selected_run)
-            self.release_detail.setText("Selected campaign: "+r["run"]["state"]+" • evidence integrity: "+
-                                        ("verified" if r["evidence_integrity"] else "failed")+
-                                        " • ledger "+r.get("ledger_integrity","unsealed")+". Unverified domains prevent certification.")
+        self.release_cockpit.load(self.selected_run)
 
     def export(self):
         if not self.selected_run:return
@@ -1441,7 +1452,9 @@ class Studio(QMainWindow):
             event.ignore()
         else:
             self.capture_pool.clear()
-            if self.capture_pool.activeThreadCount():
+            self.release_cockpit.pool.clear()
+            if any(pool.activeThreadCount() for pool in
+                   (self.capture_pool, self.release_cockpit.pool, self.release_cockpit.write_pool)):
                 event.ignore()
                 QTimer.singleShot(40, self.close)
             else:
