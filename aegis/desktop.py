@@ -556,8 +556,14 @@ class Studio(QMainWindow):
         events=self.store.events(rid)
         self.home_project.setText(record["package"]);self.home_project_meta.setText("Local project  /  "+record["serial"])
         self.home_release_context.setText("Campaign "+rid[:8]+"  ·  "+record["state"])
-        values=[str(sum(e["kind"]=="verdict" for e in events))+" verdicts",str(sum(e["kind"]=="action" for e in events))+" actions",str(sum(e["kind"]=="observation" for e in events))+" captures",str(sum(e["kind"]=="measurement" and e["payload"].get("kind")=="perfetto_trace" for e in events))+" traces"]
-        for w,value in zip(self.home_evidence,values):w.setText(value)
+        counts = (
+            (sum(e["kind"] == "verdict" for e in events), "verdict"),
+            (sum(e["kind"] == "action" for e in events), "action"),
+            (sum(e["kind"] == "observation" for e in events), "capture"),
+            (sum(e["kind"] == "measurement" and e["payload"].get("kind") == "perfetto_trace" for e in events), "trace"),
+        )
+        for widget, (count, noun) in zip(self.home_evidence, counts):
+            widget.setText(f"{count} {noun}{'' if count == 1 else 's'}")
 
     def refresh_home_history(self,runs):
         self.home_latest.setText(runs[0]["id"][:8] if runs else "—")
@@ -1435,7 +1441,11 @@ class Studio(QMainWindow):
             event.ignore()
         else:
             self.capture_pool.clear()
-            event.accept()
+            if self.capture_pool.activeThreadCount():
+                event.ignore()
+                QTimer.singleShot(40, self.close)
+            else:
+                event.accept()
 
 def main():
     app = create_application(sys.argv)

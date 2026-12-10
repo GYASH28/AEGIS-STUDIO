@@ -4,11 +4,12 @@ from pathlib import Path
 import unittest
 
 try:
-    from PySide6.QtCore import QBuffer, QIODevice, Qt
+    from PySide6.QtCore import QBuffer, QIODevice, QPoint, Qt
     from PySide6.QtGui import QColor, QImage
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
     from aegis.desktop import Studio
+    from aegis.evidence_view import EventTracks
     from aegis.typography import create_application, verify_text_rendering
 except ImportError:
     QApplication = None
@@ -107,3 +108,22 @@ class DesktopSmoke(unittest.TestCase):
             self.assertEqual(win.shot.original.toImage().pixelColor(0, 0), QColor("#3355cc"))
             win.close()
             app.processEvents()
+
+
+    def test_timeline_cycles_overlapping_events(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        self.__class__.app = QApplication.instance() or create_application([])
+        tracks = EventTracks()
+        tracks.resize(600, 142)
+        tracks.set_events([
+            {"kind": "started", "timestamp": 10.0},
+            {"kind": "verdict", "timestamp": 20.0},
+            {"kind": "finding", "timestamp": 20.005},
+        ])
+        visited = []
+        tracks.selected.connect(visited.append)
+        tracks.selected.connect(tracks.set_current)
+        point = next(point for index, _, point in tracks.points() if index == 1)
+        for _ in range(3):
+            QTest.mouseClick(tracks, Qt.MouseButton.LeftButton, pos=QPoint(round(point.x()), round(point.y())))
+        self.assertEqual(visited, [1, 2, 1])

@@ -109,6 +109,19 @@ def _execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=i
     def check():
         if cancel.is_set():
             raise InterruptedError("Cancelled by operator")
+    def wait_for_launch():
+        # Monkey confirms intent dispatch. Activity visibility can lag on a cold AVD.
+        deadline = time.monotonic() + 6
+        foreground = None
+        while (remaining := deadline - time.monotonic()) > 0:
+            check()
+            foreground = bridge.foreground(spec.serial, timeout=min(2, remaining))
+            if foreground == spec.package:
+                return
+            cancel.wait(min(.4, max(0, deadline - time.monotonic())))
+        check()
+        raise BridgeError(f"Target not confirmed in foreground after launch (observed {foreground or 'unknown'})")
+
     try:
         check()
         bridge.ready(spec.serial)
@@ -144,6 +157,7 @@ def _execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=i
         check()
         event("action",{"type":"launch"})
         bridge.launch(spec.serial,spec.package)
+        wait_for_launch()
         rng = random.Random(spec.seed)
         visited = set()
         model_calls=0
@@ -249,6 +263,7 @@ def _execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=i
                 if cancel.wait(.5):check()
                 event("action",{"type":"lifecycle","scenario":spec.scenario,"after_step":i})
                 bridge.lifecycle(spec.serial,spec.package,spec.scenario)
+                wait_for_launch()
         check()
         if spec.diagnostics:collect(bridge,spec.serial,spec.package,store,event)
         crash = record_crash(bridge,spec,store,event,since)

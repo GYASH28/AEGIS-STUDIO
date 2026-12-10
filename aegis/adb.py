@@ -183,9 +183,9 @@ class Bridge:
             raise ValueError("Invalid tap coordinates")
         self.device(serial, ["shell", "input", "tap", str(x), str(y)])
 
-    def foreground(self, serial):
+    def foreground(self, serial, *, timeout=30):
         # A best-effort observation. Unknown is never interpreted as a match.
-        text = self.device(serial, ["shell", "dumpsys", "activity", "activities"])
+        text = self.device(serial, ["shell", "dumpsys", "activity", "activities"], timeout=timeout)
         for line in text.splitlines():
             if "mResumedActivity" in line or "topResumedActivity" in line:
                 match = re.search(r"\b([A-Za-z][\w.]*)/[A-Za-z0-9_.$]+", line)

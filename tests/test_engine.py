@@ -15,7 +15,7 @@ class Fake:
     def device(self,*args): return "12-10 14:00:00.000"
     def installed(self,*args): return True
     def launch(self,*args): return "Events injected: 1"
-    def foreground(self,*args): return PKG
+    def foreground(self,*args,**kwargs): return PKG
     def screenshot(self,*args): return PNG+b"x"*32
     def hierarchy(self,*args): return XML
     def tap(self,*args): pass
@@ -54,9 +54,22 @@ class TestEngine(unittest.TestCase):
         f.crash_buffer=lambda *args:"FATAL EXCEPTION: main\nProcess: "+PKG+", PID: 123\n"
         run=execute(RunSpec("emulator-5554",PKG,authorized=True),self.store,f)
         self.assertEqual(self.store.report(run)["run"]["state"],"failed")
+    def test_waits_for_launch_visibility_without_retrying_actions(self):
+        f = Fake()
+        checks = iter([None, "com.android.launcher", PKG])
+        launch_calls = []
+        taps = []
+        f.foreground = lambda *args, **kwargs: next(checks, PKG)
+        f.launch = lambda *args: launch_calls.append(args)
+        f.tap = lambda *args: taps.append(args)
+        run = execute(RunSpec("emulator-5554", PKG, steps=1, authorized=True), self.store, f)
+        self.assertEqual(self.store.report(run)["run"]["state"], "observed")
+        self.assertEqual(len(launch_calls), 1)
+        self.assertEqual(len(taps), 1)
+
     def test_unknown_foreground(self):
         f=Fake()
-        f.foreground=lambda *args:None
+        f.foreground=lambda *args, **kwargs:None
         run=execute(RunSpec("emulator-5554",PKG,authorized=True),self.store,f)
         self.assertEqual(self.store.report(run)["run"]["state"],"inconclusive")
     def test_cancel(self):

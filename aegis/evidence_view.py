@@ -64,6 +64,7 @@ class EventTracks(QWidget):
         super().__init__()
         self.setMinimumHeight(138)
         self.setAccessibleName("Recorded run timeline. Use the event list or slider for keyboard selection.")
+        self.setToolTip("Click a time marker again to move through nearby events on the same track.")
         self.events = []
         self.positions = []
         self.current = -1
@@ -102,10 +103,17 @@ class EventTracks(QWidget):
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mousePressEvent(event)
         pointer = event.position()
-        positions = [(abs(pointer.x() - point.x()), index) for index, _, point in self.points()
-                     if abs(pointer.y() - point.y()) <= self.ROW / 2]
-        if positions:
-            self.selected.emit(min(positions)[1])
+        points = [(index, track, point) for index, track, point in self.points()
+                  if abs(pointer.y() - point.y()) < self.ROW / 2]
+        if not points:
+            return
+        _, lane, nearest = min(points, key=lambda entry: abs(pointer.x() - entry[2].x()))
+        if abs(pointer.x() - nearest.x()) > 9:
+            return
+        nearby = sorted(index for index, track, point in points
+                        if track == lane and abs(point.x() - nearest.x()) <= 7)
+        successor = next((index for index in nearby if index > self.current), nearby[0])
+        self.selected.emit(successor if self.current in nearby else nearby[0])
 
     def paintEvent(self, event):
         painter = QPainter(self)
