@@ -5,7 +5,7 @@ from pathlib import Path
 from .adb import Bridge, inspect_apk, doctor
 from .engine import RunSpec, execute
 from .store import Store
-from .bundle import export_bundle
+from .bundle import export_bundle, verify_bundle
 from .replay import replay
 from .matrix import campaign
 from .security import audit
@@ -33,6 +33,8 @@ def main(argv=None):
     p.add_argument("--expected-text",help="Exact target text required in final requested observation")
     p.add_argument("--diagnostics",action="store_true",help="Collect HWUI frame history, memory and accessibility screening")
     p.add_argument("--scenario",choices=["baseline","background_resume","process_restart"],default="baseline")
+    p.add_argument("--strategy",choices=["novelty","seeded","local_model"],default="novelty")
+    p.add_argument("--local-model",help="Installed local Ollama model; sends sanitized control IDs to loopback only")
     p.add_argument("--authorized-test-device",action="store_true",required=True)
     p = commands.add_parser("matrix")
     p.add_argument("--apk",required=True)
@@ -45,6 +47,8 @@ def main(argv=None):
     p.add_argument("--authorized-test-device",action="store_true",required=True)
     p = commands.add_parser("report")
     p.add_argument("run")
+    p = commands.add_parser("verify-bundle")
+    p.add_argument("archive")
     p = commands.add_parser("bundle")
     p.add_argument("run")
     p.add_argument("destination")
@@ -70,7 +74,7 @@ def main(argv=None):
             result=store.runs()
         elif args.command=="run":
             run=execute(RunSpec(args.serial,args.package,args.apk,args.steps,args.seed,
-                                args.authorized_test_device,args.expected_text,args.diagnostics,args.scenario),store,Bridge())
+                                args.authorized_test_device,args.expected_text,args.diagnostics,args.scenario,args.strategy,args.local_model),store,Bridge())
             result=store.report(run)
         elif args.command=="matrix":
             branchfile=Path(args.branches)
@@ -79,6 +83,8 @@ def main(argv=None):
         elif args.command=="replay":
             run=replay(store,Bridge(),args.source,args.serial,args.apk,args.authorized_test_device)
             result=store.report(run)
+        elif args.command=="verify-bundle":
+            result=verify_bundle(args.archive)
         elif args.command=="bundle":
             result={"bundle":str(export_bundle(store,args.run,args.destination))}
         elif args.command=="recover":

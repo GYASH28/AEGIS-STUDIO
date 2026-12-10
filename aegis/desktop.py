@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
 from .adb import Bridge, inspect_apk, doctor
 from .engine import RunSpec, execute
 from .store import Store
-from .bundle import export_bundle
+from .bundle import export_bundle, verify_bundle
 from .investigation import reproduction_plan, inspect_git
 from .visual import compare_png
 from .replay import replay
@@ -309,7 +309,12 @@ class Studio(QMainWindow):
         grid=QGridLayout();grid.addWidget(label("Action budget (0 = smoke only)"),0,0);grid.addWidget(self.steps,0,1);grid.addWidget(label("Deterministic seed"),1,0);grid.addWidget(self.seed,1,1);pl.addLayout(grid)
         self.expected=QLineEdit();self.expected.setMaxLength(256);self.expected.setPlaceholderText("Optional exact text after final requested step")
         pl.addWidget(label("Explicit functional assertion"));pl.addWidget(self.expected)
-        self.scenario=QComboBox();self.scenario.addItems(["baseline","background_resume","process_restart"]);pl.addWidget(label("Lifecycle scenario"));pl.addWidget(self.scenario)
+        self.scenario=QComboBox();self.scenario.addItems(["baseline","background_resume","process_restart"])
+        self.strategy=QComboBox();self.strategy.addItems(["novelty","seeded","local_model"]);self.model_name=QLineEdit();self.model_name.setPlaceholderText("Installed local Ollama model (optional)")
+        self.model_name.setEnabled(False);self.strategy.currentTextChanged.connect(lambda s:self.model_name.setEnabled(s=="local_model"))
+        grid.addWidget(label("Lifecycle scenario"),2,0);grid.addWidget(self.scenario,2,1)
+        grid.addWidget(label("Exploration strategy"),3,0);grid.addWidget(self.strategy,3,1)
+        grid.addWidget(label("Local model / resource IDs only"),4,0);grid.addWidget(self.model_name,4,1)
         self.diagnostics=QCheckBox("Collect frame history, memory and accessibility screening");self.diagnostics.setChecked(True);pl.addWidget(self.diagnostics)
         self.consent=QCheckBox("I authorize testing on a dedicated test device with synthetic data.")
         pl.addWidget(self.consent)
@@ -494,9 +499,15 @@ class Studio(QMainWindow):
         p,pl=panel("Workspace data");pl.addWidget(label(str(self.store.root),"section"))
         pl.addWidget(label("Screenshots, raw diagnostics and rulebook entries are stored locally. Review evidence before sharing it.","muted"))
         pl.addWidget(button("Open workspace folder",lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.store.root))),True))
-        pl.addWidget(label("This version does not use cloud synchronization or an AI service.","muted"));l.addWidget(p)
+        pl.addWidget(button("Verify portable evidence bundle",self.verify_archive))
+        self.archive_status=label("No archive checked.","muted");pl.addWidget(self.archive_status)
+        pl.addWidget(label("No cloud synchronization. Optional local Ollama inference requires a separately installed model and only receives sanitized control IDs.","muted"));l.addWidget(p)
         p,pl=panel("Environment");pl.addWidget(label("\n".join(name+" / "+(path or "Not found") for name,path in doctor().items()),"muted"))
         pl.addWidget(button("Open Device Lab",lambda:self.go("Device Lab")));l.addWidget(p);l.addStretch()
+
+    def verify_archive(self):
+        path,_=QFileDialog.getOpenFileName(self,"Verify local evidence","","ZIP (*.zip)")
+        if path:self.task(lambda cancel,emit:verify_bundle(path),lambda result:self.archive_status.setText(json.dumps(result,indent=2)))
 
     def update_investigation_views(self):
         captures=[e["payload"] for e in self.observations if e["kind"]=="observation"]
@@ -590,7 +601,7 @@ class Studio(QMainWindow):
 
     def start(self):
         spec=RunSpec(self.device_select.currentData() or "",self.package.text().strip(),
-                     self.apk.text() or None,self.steps.value(),self.seed.value(),self.consent.isChecked(),self.expected.text() or None,self.diagnostics.isChecked(),self.scenario.currentText())
+                     self.apk.text() or None,self.steps.value(),self.seed.value(),self.consent.isChecked(),self.expected.text() or None,self.diagnostics.isChecked(),self.scenario.currentText(),self.strategy.currentText(),self.model_name.text() or None)
         try:spec.validate()
         except ValueError as exc:QMessageBox.warning(self,"Check campaign",str(exc));return
         self.live_log.clear();self.live_shot.clear();self.live_shot.setText("Waiting for first observation")

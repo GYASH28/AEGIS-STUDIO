@@ -10,6 +10,7 @@ import threading
 import tempfile
 import shutil
 from .oracle import visible_text
+from .planner import novelty,model_choice,MODEL
 from .diagnostics import collect,parse_density,accessibility_hints
 from .adb import BridgeError, package_name, serial_name, inspect_apk, parse_nodes, actions_for
 
@@ -24,6 +25,8 @@ class RunSpec:
     expected_text: str | None = None
     diagnostics: bool = False
     scenario: str = "baseline"
+    strategy: str = "novelty"
+    local_model: str | None = None
 
     def validate(self):
         serial_name(self.serial)
@@ -34,6 +37,9 @@ class RunSpec:
             raise ValueError("Expected text must contain 1–256 characters")
         if not self.authorized:
             raise ValueError("Explicit authorization for a dedicated test device is required")
+        if self.strategy not in ("seeded","novelty","local_model"):raise ValueError("Unknown exploration strategy")
+        if self.strategy=="local_model" and (not self.local_model or not MODEL.fullmatch(self.local_model)):
+            raise ValueError("Provide an installed local Ollama model name")
         if self.scenario not in ("baseline","background_resume","process_restart"):
             raise ValueError("Unknown lifecycle scenario")
         if self.scenario!="baseline" and self.steps<1:
@@ -129,6 +135,7 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
         bridge.launch(spec.serial,spec.package)
         rng = random.Random(spec.seed)
         visited = set()
+        model_calls=0
         last_observation = None
         evidence_bytes=0
         deadline=time.monotonic()+1200
@@ -195,7 +202,20 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
                 chosen=matched[0]
                 event("replay_match",{"step":i,"source_state":state})
             else:
-                chosen = rng.choice(candidates)
+                chosen=novelty(candidates,visited,rng) if spec.strategy!="seeded" else rng.choice(candidates)
+                if spec.strategy=="local_model" and model_calls<4 and len(candidates)>1:
+                    model_calls+=1
+                    try:
+                        chosen=model_choice(candidates,spec.local_model)
+                        event("planner",{"strategy":"local_model","model":spec.local_model,"status":"eligible_index_selected"})
+                    except Exception:
+                        event("planner",{"strategy":"novelty","status":"local_model_unavailable_or_invalid"})
+                else:
+                    event("planner",{"strategy":"seeded" if spec.strategy=="seeded" else "novelty","status":"eligible_action_selected"})
+            check()
+            # Model inference can take time; revalidate a selected control immediately before use.
+            if bridge.foreground(spec.serial)!=spec.package or chosen not in actions_for(parse_nodes(bridge.hierarchy(spec.serial)),spec.package):
+                raise BridgeError("Selected control changed before execution")
             visited.add((state,chosen))
             event("action",{"type":"tap","x":chosen[0],"y":chosen[1],"resource":chosen[2],
                             "label":chosen[3] or chosen[4],"source_state":state})

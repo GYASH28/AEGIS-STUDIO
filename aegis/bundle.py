@@ -4,6 +4,8 @@ import os
 import uuid
 from pathlib import Path
 import zipfile
+import hashlib
+import re
 from .store import evidence_refs
 
 def export_bundle(store,run,destination):
@@ -34,3 +36,34 @@ def export_bundle(store,run,destination):
     finally:
         temporary.unlink(missing_ok=True)
     return destination
+
+def verify_bundle(path):
+    """Verify untrusted bundles without extracting paths or executing anything."""
+    with zipfile.ZipFile(path) as z:
+        infos=z.infolist()
+        names=[i.filename for i in infos]
+        if len(names)>1000 or len(names)!=len(set(names)) or sum(i.file_size for i in infos)>300*1024*1024:
+            raise ValueError("Bundle inventory exceeds limits or contains duplicates")
+        for n in names:
+            if n not in ("report.json","manifest.json") and not re.fullmatch(r"blobs/[0-9a-f]{64}",n):
+                raise ValueError("Unexpected bundle entry")
+        for n in ("report.json","manifest.json"):
+            if z.getinfo(n).file_size>8*1024*1024:raise ValueError("Bundle metadata exceeds limit")
+        report=json.loads(z.read("report.json"));manifest=json.loads(z.read("manifest.json"))
+        if report["schema"]!=1 or manifest["schema"]!=1 or manifest["run"]!=report["run"]["id"]:
+            raise ValueError("Bundle schema or run identity mismatch")
+        events=report["events"]
+        if not events or [e["seq"] for e in events]!=list(range(1,len(events)+1)) or any(e["run_id"]!=manifest["run"] for e in events):
+            raise ValueError("Event sequence mismatch")
+        if events[0]["kind"]!="started" or events[-1]["kind"]!="finished" or events[-1]["payload"]["state"]!=report["run"]["state"]:
+            raise ValueError("Bundle terminal state mismatch")
+        refs=set(evidence_refs(events))
+        if refs!=set(manifest["sha256"]) or set(names)!={"report.json","manifest.json"}|{"blobs/"+d for d in refs}:
+            raise ValueError("Bundle evidence inventory mismatch")
+        for digest in refs:
+            h=hashlib.sha256()
+            with z.open("blobs/"+digest) as src:
+                while chunk:=src.read(1024*1024):h.update(chunk)
+            if h.hexdigest()!=digest:raise ValueError("Evidence digest mismatch")
+        return {"run":manifest["run"],"verified_blobs":len(refs),"integrity":"verified",
+                "authenticity":"not_authenticated","scope":"Checks internal consistency, not authorship or truth of original observations"}
