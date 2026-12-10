@@ -36,13 +36,42 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - if: runner.os == 'Linux'
+        name: Install Qt runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xkb1 libxcb-shape0
       - run: python -m pip install ".[desktop,package]"
+      - run: python -c "from PySide6.QtWidgets import QApplication; from aegis.desktop import Studio"
       - run: python -m unittest discover -s tests -v
       - run: python -m PyInstaller --noconfirm --onedir --windowed --name AEGIS-Studio desktop_entry.py
       - if: runner.os == 'Windows'
-        run: .\dist\AEGIS-Studio\AEGIS-Studio.exe --smoke
+        run: |
+          $p = Start-Process -FilePath .\dist\AEGIS-Studio\AEGIS-Studio.exe -ArgumentList '--smoke' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
       - if: runner.os == 'Linux'
         run: ./dist/AEGIS-Studio/AEGIS-Studio --smoke
+      - if: runner.os == 'Windows'
+        name: Build per-user Windows installer (unsigned)
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          & $compiler installer\aegis.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: AEGIS-Studio-Windows-Setup-unsigned
+          path: installer/output/*.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-ui-${{ runner.os }}
+          path: build/ui-verification/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: AEGIS-Studio-${{ runner.os }}-unsigned
