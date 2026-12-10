@@ -1,0 +1,56 @@
+import argparse
+from dataclasses import asdict
+import json
+from pathlib import Path
+from .adb import Bridge, inspect_apk
+from .engine import RunSpec, execute
+from .store import Store
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="aegis")
+    parser.add_argument("--data",default=str(Path.home()/".aegis"))
+    commands = parser.add_subparsers(dest="command",required=True)
+    commands.add_parser("devices")
+    commands.add_parser("runs")
+    p = commands.add_parser("inspect")
+    p.add_argument("apk")
+    p = commands.add_parser("run")
+    p.add_argument("--serial",required=True)
+    p.add_argument("--package",required=True)
+    p.add_argument("--apk")
+    p.add_argument("--steps",type=int,default=0)
+    p.add_argument("--seed",type=int,default=42)
+    p.add_argument("--authorized-test-device",action="store_true",required=True)
+    p = commands.add_parser("report")
+    p.add_argument("run")
+    p = commands.add_parser("recover")
+    p.add_argument("run")
+    p.add_argument("--confirm-worker-stopped",action="store_true",required=True)
+    args = parser.parse_args(argv)
+    try:
+        store = Store(args.data)
+        if args.command=="devices":
+            result=[asdict(d) for d in Bridge().devices()]
+        elif args.command=="inspect":
+            result={"package":inspect_apk(args.apk)}
+        elif args.command=="runs":
+            result=store.runs()
+        elif args.command=="run":
+            run=execute(RunSpec(args.serial,args.package,args.apk,args.steps,args.seed,
+                                args.authorized_test_device),store,Bridge())
+            result=store.report(run)
+        elif args.command=="recover":
+            store.finish(args.run,"interrupted","Operator confirmed worker stopped; reset test device before reuse")
+            result=store.report(args.run)
+        else:
+            result=store.report(args.run)
+        print(json.dumps(result,indent=2))
+        if args.command=="run" and result["run"]["state"]!="observed":
+            return 2
+        return 0
+    except Exception as exc:
+        print(json.dumps({"error":str(exc)}))
+        return 1
+
+if __name__=="__main__":
+    raise SystemExit(main())

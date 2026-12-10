@@ -1,0 +1,33 @@
+# AEGIS architecture / implementation contract
+
+The approved visual direction is obsidian, violet and cyan, with cinematic launchpad typography and a distinct precision investigation workspace. This first branch uses native Qt rather than provisional Tauri/Rust to minimize the unverified toolchain; execution and UI remain separated. No demo metrics in live views.
+
+## Phase 1: local execution foundation
+- Typed ADB adapter, fresh APK installation after SDK package inspection, explicit authorization.
+- SQLite WAL ledger, per-device active-run constraint, content-addressed observations, append-only events, explicit terminal states.
+- Seeded bounded exploration over visible actionable target nodes. Observation and coverage are not semantic pass verdicts.
+- Native Qt desktop, CLI, device discovery, run builder, history, evidence inspector, report export.
+- Tests distinguish fake transport tests from actual emulator integration.
+- No personal devices for automated taps; no unknown APKs outside an isolated lab. Device/network isolation is an operator prerequisite, not enforced by this pilot.
+
+## Later release gates (not implemented)
+1. Isolated emulator lifecycle and snapshot/reset, worker fencing and process supervision, immutable APK staging, disk quotas, privacy review and signed exports.
+2. Kotlin instrumentation, authored contracts, property and metamorphic testing, reusable regression sequences.
+3. Perfetto/Macrobenchmark/JankStats, screenshots and baseline review, accessibility and security adapters.
+4. Multi-device provider adapters, fault injection, mutation benchmarks and independently validated repair.
+5. Complete workspace-specific UI mockups, adaptive native design system, keyboard and screen-reader evaluation, signed installers and updater.
+6. Hidden holdout comparative benchmarks with equal time/cost and independent adjudication.
+
+## Research and integrations
+- ADB: https://developer.android.com/tools/adb
+- Qt native desktop: https://doc.qt.io/qtforpython-6/
+- Android emulator CI: https://github.com/ReactiveCircus/android-emulator-runner
+- Fastbot: https://github.com/bytedance/Fastbot_Android
+- Kea2: https://github.com/ecnusse/Kea2
+- AndroidWorld: https://github.com/google-research/android_world
+- Perfetto: https://perfetto.dev/docs/data-sources/frametimeline
+- MASVS: https://github.com/OWASP/masvs
+- Playwright trace viewer interaction reference: https://playwright.dev/docs/trace-viewer
+
+## Known limitations
+APK-only observation may miss protected surfaces, WebView/custom rendering semantics, native crashes, ANRs and silent logic defects. Captures can contain sensitive data: use synthetic accounts and keep them local. ADB itself is privileged and this build is not a security sandbox. Cancellation occurs between bounded operations; install can take up to 180 seconds. A stopped worker leaves a durable active record; explicit CLI recovery requires operator confirmation. No arbitrary command execution or automatic updates to existing packages. No release certification.

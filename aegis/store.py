@@ -1,0 +1,126 @@
+"""Durable run ledger and immutable, digest-addressed evidence."""
+from pathlib import Path
+import hashlib
+import json
+import os
+import sqlite3
+import time
+import uuid
+from contextlib import contextmanager
+
+TERMINAL = {"observed", "failed", "inconclusive", "cancelled", "interrupted"}
+
+class Store:
+    def __init__(self, root):
+        self.root = Path(root).expanduser().resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.blobs = self.root / "blobs"
+        self.blobs.mkdir(exist_ok=True)
+        with self.db() as c:
+            c.execute("PRAGMA journal_mode=WAL")
+            c.executescript("""
+            CREATE TABLE IF NOT EXISTS runs(
+                id TEXT PRIMARY KEY, serial TEXT NOT NULL, package TEXT NOT NULL,
+                state TEXT NOT NULL, spec TEXT NOT NULL, created REAL NOT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS device_busy ON runs(serial)
+                WHERE state = 'running';
+            CREATE TABLE IF NOT EXISTS events(
+                run_id TEXT NOT NULL REFERENCES runs(id), seq INTEGER NOT NULL,
+                timestamp REAL NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL,
+                PRIMARY KEY(run_id,seq));
+            """)
+
+    @contextmanager
+    def db(self):
+        c = sqlite3.connect(self.root / "ledger.sqlite", timeout=10)
+        c.row_factory = sqlite3.Row
+        try:
+            c.execute("PRAGMA foreign_keys=ON")
+            c.execute("PRAGMA synchronous=FULL")
+            with c:
+                yield c
+        finally:
+            c.close()
+
+    def _event(self, c, run, kind, payload):
+        c.execute("INSERT INTO events SELECT ?, COALESCE(MAX(seq),0)+1,?,?,? FROM events WHERE run_id=?",
+                  (run,time.time(),kind,json.dumps(payload,ensure_ascii=False),run))
+
+    def start(self, serial, package, spec):
+        run = uuid.uuid4().hex
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?)",
+                      (run,serial,package,"running",json.dumps(spec),time.time()))
+            self._event(c,run,"started",spec)
+        return run
+
+    def append(self, run, kind, payload):
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT state FROM runs WHERE id=?",(run,)).fetchone()
+            if not row or row["state"] != "running":
+                raise RuntimeError("Run is not active")
+            self._event(c,run,kind,payload)
+
+    def finish(self, run, state, reason):
+        if state not in TERMINAL:
+            raise ValueError("Invalid terminal state")
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            updated = c.execute("UPDATE runs SET state=? WHERE id=? AND state='running'",(state,run))
+            if updated.rowcount != 1:
+                raise RuntimeError("Run already finished or missing")
+            self._event(c,run,"finished",{"state":state,"reason":reason})
+
+    def put(self, data):
+        digest = hashlib.sha256(data).hexdigest()
+        path = self.blobs / digest
+        if not path.exists():
+            tmp = self.blobs / (digest+"."+uuid.uuid4().hex+".tmp")
+            try:
+                with tmp.open("xb") as f:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp,path)
+            finally:
+                tmp.unlink(missing_ok=True)
+        self.get(digest)
+        return digest
+
+    def get(self, digest):
+        if len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):
+            raise ValueError("Invalid evidence digest")
+        data = (self.blobs / digest).read_bytes()
+        if hashlib.sha256(data).hexdigest()!=digest:
+            raise ValueError("Evidence integrity check failed")
+        return data
+
+    def runs(self):
+        with self.db() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM runs ORDER BY created DESC")]
+
+    def events(self, run):
+        with self.db() as c:
+            result = [dict(r) for r in c.execute("SELECT * FROM events WHERE run_id=? ORDER BY seq",(run,))]
+        for row in result:
+            row["payload"] = json.loads(row["payload"])
+        return result
+
+    def report(self, run):
+        item = next((r for r in self.runs() if r["id"]==run),None)
+        if not item:
+            raise ValueError("Unknown run")
+        item["spec"] = json.loads(item["spec"])
+        events = self.events(run)
+        integrity = True
+        for event in events:
+            if event["kind"] == "observation":
+                for key in ("screenshot","hierarchy"):
+                    try:
+                        self.get(event["payload"][key])
+                    except (OSError,ValueError,KeyError):
+                        integrity = False
+        return {"schema":1,"run":item,"events":events,"evidence_integrity":integrity,
+                "release_gate":"not_certified","reason":"Exploration is not comprehensive release verification"}
