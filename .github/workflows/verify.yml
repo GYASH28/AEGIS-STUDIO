@@ -1,0 +1,50 @@
+name: AEGIS Verification
+on:
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install .
+      - run: python -m compileall -q aegis
+      - run: python -m unittest discover -s tests -v
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install ".[desktop,package]"
+      - run: python -m unittest discover -s tests -v
+      - run: python -m PyInstaller --noconfirm --onedir --windowed --name AEGIS-Studio desktop_entry.py
+      - if: runner.os == 'Windows'
+        run: .\dist\AEGIS-Studio\AEGIS-Studio.exe --smoke
+      - if: runner.os == 'Linux'
+        run: ./dist/AEGIS-Studio/AEGIS-Studio --smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AEGIS-Studio-${{ runner.os }}-unsigned
+          path: dist/AEGIS-Studio/
+          if-no-files-found: error

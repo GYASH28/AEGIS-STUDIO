@@ -1,3 +1,28 @@
 # AEGIS Studio
 
-Android quality intelligence laboratory. Development begins with a real local execution engine and evidence-first desktop interface. No fabricated test results. Experimental software; do not run unknown APKs on personal devices.
+**Experimental native Android QA laboratory (v0.1).** Real ADB execution, local durable evidence and a native desktop workbench. Not an Android app itself, and not a release certification system.
+
+## Quick start (Windows / Linux)
+
+1. Install Python 3.11 and Android Studio or Android SDK Platform-Tools + Build-Tools. Set ANDROID_HOME or put adb and aapt on PATH.
+2. Clone this repository and check out feat/engine-foundation while the initial PR is under review.
+3. In the repository directory: `python -m venv .venv`, activate the environment (Windows PowerShell: `.venv\Scripts\Activate.ps1`; Linux: `source .venv/bin/activate`), then `python -m pip install ".[desktop]"`.
+4. Launch `aegis-studio`. Start a dedicated disposable emulator (or connect an authorized dedicated test phone for smoke only). Discover devices in Device Lab. Run Builder accepts an installed package or a standalone APK for fresh install. Explicitly authorize and run a campaign.
+5. Inspect real recorded observations in Evidence Theater. Reports and captures stay in ~/.aegis. Use synthetic accounts only.
+
+CLI:
+```bash
+aegis devices
+aegis inspect example.apk
+aegis run --serial emulator-5554 --package com.example.app --apk example.apk --steps 5 --authorized-test-device
+aegis runs
+aegis report RUN_ID
+```
+
+An interrupted process leaves a locked active run. Only once you have independently confirmed its worker stopped and reset the test device, use `aegis recover RUN_ID --confirm-worker-stopped`.
+
+## Build and verification
+
+`python -m unittest discover -s tests -v` exercises core contracts with a fake transport; desktop smoke checks require the desktop extra. CI builds unsigned standalone desktop directories, not signed installers. Install the Android SDK separately. No unknown APKs on personal devices. See [engineering constraints](docs/ENGINEERING.md).
+
+The seven workspaces are native and use real local data. Advanced visual/performance/security oracles, cloud/device-farm adapters, AI, automatic repairs and comparative benchmarking are not implemented yet. No invented readiness percentages. No guarantee of complete coverage.
