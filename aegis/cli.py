@@ -13,6 +13,7 @@ from .benchmark import evaluate
 from .ownership import device_lock
 from .repair import verify_candidate,check_patch
 from .flows import load_flow
+from .external import capture_perfetto,export_trace,import_junit
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="aegis")
@@ -21,6 +22,15 @@ def main(argv=None):
     commands.add_parser("devices")
     commands.add_parser("doctor")
     commands.add_parser("runs")
+    p = commands.add_parser("import-junit")
+    p.add_argument("report_file")
+    p = commands.add_parser("trace")
+    p.add_argument("--serial",required=True)
+    p.add_argument("--package",required=True)
+    p.add_argument("--authorized-test-device",action="store_true",required=True)
+    p = commands.add_parser("export-trace")
+    p.add_argument("run")
+    p.add_argument("destination")
     p = commands.add_parser("audit-apk")
     p.add_argument("apk")
     p = commands.add_parser("benchmark")
@@ -74,6 +84,13 @@ def main(argv=None):
             result=[asdict(d) for d in Bridge().devices()]
         elif args.command=="doctor":
             result=doctor()
+        elif args.command=="import-junit":
+            result=import_junit(store,args.report_file)
+        elif args.command=="trace":
+            run=capture_perfetto(store,Bridge(),args.serial,args.package,args.authorized_test_device)
+            result=store.report(run)
+        elif args.command=="export-trace":
+            result={"trace":export_trace(store,args.run,args.destination)}
         elif args.command=="audit-apk":
             result=audit(args.apk)
         elif args.command=="benchmark":
@@ -113,7 +130,7 @@ def main(argv=None):
         else:
             result=store.report(args.run)
         print(json.dumps(result,indent=2))
-        if args.command in ("run","replay") and result["run"]["state"]!="observed":
+        if args.command in ("run","replay","trace") and result["run"]["state"]!="observed":
             return 2
         if args.command=="verify-repair" and result["outcome"]!="verified_for_contract":return 2
         if args.command=="check-patch" and result["status"]!="applicable":return 2

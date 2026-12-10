@@ -49,3 +49,6 @@ A per-host/per-user advisory file lock serializes AEGIS device ownership across 
 
 ### Independent candidate verification
 Patch applicability and binary verification are separate. The trusted local repository review never modifies files or invokes app build scripts. Candidate verification demands a different digest, matching package/device, verified source evidence and explicit failing contract, then executes the matched interaction route and reevaluates the contract. The CI seeded logic defect is paired with a corrected APK; no autonomous patch generation or automatic merge.
+
+### External tooling
+Perfetto capture uses the Android SDK bridge and the built-in Perfetto CLI (https://perfetto.dev/docs/reference/perfetto-cli); raw bytes are stored as evidence and can be opened in an external trace viewer. It is not an interpreted FrameTimeline or Macrobenchmark suite. JUnit imports preserve per-case outcomes and source digest but are separate, untrusted external evidence; no release promotion based on imported counts alone.

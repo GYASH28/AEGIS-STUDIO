@@ -20,6 +20,7 @@ from .replay import replay
 from .security import audit
 from .repair import verify_candidate,check_patch
 from .flows import load_flow
+from .external import capture_perfetto,export_trace,import_junit
 
 STYLE = """
 QWidget { background: #0c1020; color: #e8eafa; font-family: 'Segoe UI'; font-size: 13px; }
@@ -489,6 +490,24 @@ class Studio(QMainWindow):
         self.memory_summary=label("Memory PSS: unavailable","muted");pl.addWidget(self.memory_summary)
         pl.addWidget(label("Frame history is not presentation FPS; history can include earlier activity. Emulator data cannot certify physical performance.","muted"));l.addWidget(p,1)
         self.frame_list=QPlainTextEdit();self.frame_list.setReadOnly(True);self.frame_list.setMaximumHeight(190);l.addWidget(self.frame_list)
+        row=QHBoxLayout();row.addWidget(button("Record 5s Perfetto system trace",self.record_trace,True));row.addWidget(button("Export selected raw trace",self.save_trace));l.addLayout(row)
+
+    def record_trace(self):
+        serial=self.device_select.currentData();pkg=self.package.text().strip()
+        if not serial or not pkg:
+            QMessageBox.warning(self,"Configure device","Select an emulator and package in Run Builder; put the app in foreground.");return
+        if QMessageBox.question(self,"Record system trace","Confirm dedicated synthetic-data emulator. System trace may contain other process names. Capture for five seconds?")!=QMessageBox.StandardButton.Yes:return
+        def done(run):
+            self.selected_run=run;self.refresh();self.load_selected()
+            self.frame_list.setPlainText(json.dumps(self.store.report(run),indent=2))
+        self.task(lambda cancel,emit:capture_perfetto(self.store,self.bridge,serial,pkg,True),done)
+
+    def save_trace(self):
+        if not self.selected_run:return
+        path,_=QFileDialog.getSaveFileName(self,"Export raw Perfetto trace","capture.perfetto-trace","Perfetto trace (*.perfetto-trace)")
+        if path:
+            try:export_trace(self.store,self.selected_run,path)
+            except (OSError,ValueError) as exc:QMessageBox.warning(self,"Trace unavailable",str(exc))
 
     def build_reproduction(self):
         l=self.page("Reproduction Studio","Inspect and export the observed action sequence")
@@ -625,7 +644,8 @@ class Studio(QMainWindow):
         frames=frame.get("frames",[])
         self.frame_summary.setText(f'{frame.get("sampled_count",0)} eligible sampled frames / p50 {frame.get("p50_ms")} ms / p95 {frame.get("p95_ms")} ms' if frames else "Frame data unavailable")
         self.memory_summary.setText("Memory PSS: "+str(memory.get("pss_kib"))+" KiB" if memory.get("pss_kib") is not None else "Memory PSS: unavailable")
-        self.frame_list.setPlainText(json.dumps({k:v for k,v in frame.items() if k!="frames"},indent=2))
+        trace=measures.get("perfetto_trace")
+        self.frame_list.setPlainText(json.dumps(trace if trace else {k:v for k,v in frame.items() if k!="frames"},indent=2))
         self.frame_scene.clear()
         if frames:
             subset=frames[-80:];maximum=max(16.67,max(x["ms"] for x in subset))
@@ -656,7 +676,11 @@ class Studio(QMainWindow):
         l.addWidget(p)
         p,pl=panel("APK security screening")
         self.audit_text=QPlainTextEdit();self.audit_text.setReadOnly(True);self.audit_text.setPlaceholderText("Choose an authorized APK for local manifest and signature inspection.");pl.addWidget(self.audit_text,1)
-        pl.addWidget(button("Inspect APK signature & manifest",self.audit_apk,True));l.addWidget(p,1)
+        row=QHBoxLayout();row.addWidget(button("Inspect APK signature & manifest",self.audit_apk,True));row.addWidget(button("Import external JUnit XML",self.import_tests));pl.addLayout(row);l.addWidget(p,1)
+
+    def import_tests(self):
+        path,_=QFileDialog.getOpenFileName(self,"Import external Android or Gradle test report","","JUnit XML (*.xml)")
+        if path:self.task(lambda cancel,emit:import_junit(self.store,path),lambda result:self.audit_text.setPlainText(json.dumps(result,indent=2)))
 
     def audit_apk(self):
         path,_=QFileDialog.getOpenFileName(self,"Select authorized APK","","Android APK (*.apk)")

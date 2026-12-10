@@ -87,3 +87,11 @@ flow_result=store.report(flow_run)
 Path("build/android-evidence/authored-flow.json").write_text(json.dumps(flow_result,indent=2))
 assert flow_result["run"]["state"]=="observed",flow_result
 assert [e["payload"]["outcome"] for e in flow_result["events"] if e["kind"]=="verdict"]==["pass","pass","pass"]
+
+# Raw trace from the actual foreground fixture, using the Android Perfetto service.
+from aegis.external import capture_perfetto,export_trace
+trace_run=capture_perfetto(store,bridge,serial,pkg,True)
+trace_report=store.report(trace_run)
+Path("build/android-evidence/perfetto-report.json").write_text(json.dumps(trace_report,indent=2))
+assert trace_report["run"]["state"]=="observed",trace_report
+export_trace(store,trace_run,"build/android-evidence/fixture.perfetto-trace")
