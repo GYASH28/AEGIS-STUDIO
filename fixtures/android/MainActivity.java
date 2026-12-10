@@ -16,6 +16,7 @@ public class MainActivity extends Activity {
         text.setTextSize(24);
         Button b=new Button(this);
         b.setText("Increment");
+        b.setId(R.id.increment);
         b.setOnClickListener(v->{count++;text.setText("AEGIS fixture: "+count);});
         l.addView(text);l.addView(b);setContentView(l);
     }

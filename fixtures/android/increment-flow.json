@@ -3,13 +3,13 @@
   "steps": [
     {
       "selector": {
-        "label": "Increment"
+        "resource": "com.aegis.fixture:id/increment"
       },
       "expect_text": "AEGIS fixture: 1"
     },
     {
       "selector": {
-        "label": "Increment"
+        "resource": "com.aegis.fixture:id/increment"
       },
       "expect_text": "AEGIS fixture: 2"
     }
