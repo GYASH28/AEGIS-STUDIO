@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 SERIAL = re.compile(r"[A-Za-z0-9_.:-]+")
 PNG = b"\x89PNG\r\n\x1a\n"
+CHECKPOINT_NAME = re.compile(r"aegis_[0-9a-f]{32}")
 
 class BridgeError(RuntimeError):
     pass
@@ -74,26 +75,57 @@ class Bridge:
                               p.stdout.decode("utf-8", "replace")[:1500] or "ADB command failed")
         return p.stdout if binary else p.stdout.decode("utf-8", "replace")
 
-    def devices(self):
-        return parse_devices(self._run(["devices", "-l"]))
+    def devices(self, *, timeout=30):
+        return parse_devices(self._run(["devices", "-l"], timeout=timeout))
 
     def device(self, serial, args, timeout=30, binary=False):
         return self._run(["-s", serial_name(serial), *args], timeout, binary)
 
-    def ready(self, serial):
-        if not any(d.serial == serial and d.state == "device" for d in self.devices()):
+    def ready(self, serial, *, timeout=30):
+        if not any(d.serial == serial and d.state == "device" for d in self.devices(timeout=timeout)):
             raise BridgeError("Device is not authorized and online")
-        if self.device(serial, ["shell", "getprop", "sys.boot_completed"]).strip() != "1":
+        if self.device(serial, ["shell", "getprop", "sys.boot_completed"], timeout=timeout).strip() != "1":
             raise BridgeError("Device is not fully booted")
 
-    def identity(self, serial):
-        return {k: self.device(serial, ["shell", "getprop", prop]).strip()
+    def identity(self, serial, *, timeout=30):
+        return {k: self.device(serial, ["shell", "getprop", prop], timeout=timeout).strip()
                 for k, prop in {"model":"ro.product.model", "api":"ro.build.version.sdk",
                                 "fingerprint":"ro.build.fingerprint"}.items()}
 
-    def installed(self, serial, package):
-        result = self.device(serial, ["shell", "pm", "list", "packages", package_name(package)])
+    def installed(self, serial, package, *, timeout=30):
+        result = self.device(serial, ["shell", "pm", "list", "packages", package_name(package)], timeout=timeout)
+        if any(not line.startswith("package:") for line in result.splitlines() if line.strip()):
+            raise BridgeError("Package manager returned an unexpected package list")
         return "package:" + package in result.splitlines()
+
+    def avd_name(self, serial, *, timeout=10):
+        if not re.fullmatch(r"emulator-\d+", serial_name(serial)):
+            raise ValueError("AVD identity requires an emulator serial")
+        lines = self.device(serial, ["emu", "avd", "name"], timeout=timeout).splitlines()
+        if len(lines) != 2 or lines[1] != "OK" or not lines[0] or lines[0].startswith("KO:"):
+            raise BridgeError("Emulator console did not confirm AVD identity")
+        return lines[0]
+
+    def reconnect_emulator(self, serial, *, timeout=5):
+        if not re.fullmatch(r"emulator-\d+", serial_name(serial)):
+            raise ValueError("Reconnect requires an emulator serial")
+        # Host-side reconnect for this transport only. The 'offline' argument
+        # would reset every offline or unauthorized device on the ADB server.
+        self.device(serial, ["reconnect"], timeout=timeout)
+
+    def checkpoint_marker(self, serial, checkpoint, *, create=False, timeout=5):
+        if not CHECKPOINT_NAME.fullmatch(checkpoint) or not re.fullmatch(r"emulator-\d+", serial_name(serial)):
+            raise ValueError("Invalid checkpoint marker")
+        directory = "/data/local/tmp"
+        marker = checkpoint + ".restore-guard"
+        path = f"{directory}/{marker}"
+        if create:
+            self.device(serial, ["shell", "touch", path], timeout=timeout)
+        result = self.device(serial, ["shell", "find", directory, "-maxdepth", "1", "-name", marker, "-print"],
+                             timeout=timeout).strip()
+        if result not in ("", path):
+            raise BridgeError("Unexpected checkpoint marker response")
+        return result == path
 
     def install(self, serial, path, package):
         # Explicit fresh install only; never silently replace or clear existing data.

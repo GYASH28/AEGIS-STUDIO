@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 from PySide6.QtCore import Qt, QThread, Signal, Slot, QTimer, QSize, QPointF, QRectF, QUrl
 from PySide6.QtGui import QPixmap, QFont, QPainter, QColor, QLinearGradient, QPen, QPainterPath, QBrush, QShortcut, QKeySequence, QIcon, QDesktopServices
-from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QStackedWidget, QFrame, QComboBox, QLineEdit, QSpinBox, QCheckBox,
     QFileDialog, QListWidget, QListWidgetItem, QPlainTextEdit, QSplitter, QMessageBox,
     QScrollArea, QGridLayout, QProgressBar, QDialog, QListView, QGraphicsScene, QGraphicsView, QSlider, QSizePolicy, QInputDialog)
@@ -23,6 +23,7 @@ from .flows import load_flow
 from .external import capture_perfetto,export_trace,import_junit
 from .baselines import Baselines
 from .snapshots import snapshot_campaign
+from .typography import create_application, verify_text_rendering
 from .launchpad import Atmosphere, BrandMark, EvidenceChart, ReadinessRing, font
 from datetime import datetime
 
@@ -1014,9 +1015,15 @@ class Studio(QMainWindow):
         else:event.accept()
 
 def main():
-    app=QApplication(sys.argv);app.setApplicationName("AEGIS Studio")
-    w=Studio();w.show()
-    if "--smoke" in sys.argv:QTimer.singleShot(300,app.quit)
+    app = create_application(sys.argv)
+    w = Studio()
+    w.show()
+    if "--smoke" in sys.argv:
+        w.ensurePolished()
+        for widget in (w.nav["Launchpad"], w.home_latest):
+            widget.ensurePolished()
+            verify_text_rendering(widget.font())
+        QTimer.singleShot(300, app.quit)
     return app.exec()
 
 if __name__=="__main__":

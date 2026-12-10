@@ -1,11 +1,11 @@
 """Capture actual native Qt workspaces from real emulator-run evidence."""
 import os
 from pathlib import Path
-from PySide6.QtWidgets import QApplication
 from aegis.desktop import Studio
+from aegis.typography import create_application
 
 os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
-app=QApplication([])
+app=create_application([])
 win=Studio(Path("build/android-evidence"))
 win.resize(1440,900)
 win.show()

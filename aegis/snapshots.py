@@ -9,34 +9,71 @@ import re
 import time
 import uuid
 from pathlib import Path
-from .adb import inspect_apk,serial_name,BridgeError
+from .adb import CHECKPOINT_NAME, inspect_apk, serial_name, BridgeError
 from .engine import RunSpec,_execute
 from .ownership import device_lock, mark_recovery, clear_recovery, recovery_path
 
-NAME=re.compile(r"aegis_[0-9a-f]{32}")
 SCENARIOS={"baseline","background_resume","process_restart"}
 
 def console(bridge,serial,verb,name):
-    if not re.fullmatch(r"emulator-\d+",serial_name(serial)) or not NAME.fullmatch(name) or verb not in ("save","load","delete"):
+    if not re.fullmatch(r"emulator-\d+",serial_name(serial)) or not CHECKPOINT_NAME.fullmatch(name) or verb not in ("save","load","delete"):
         raise ValueError("Invalid dedicated emulator snapshot operation")
     response=bridge.device(serial,["emu","avd","snapshot",verb,name],timeout=180)
     if "KO:" in response or not any(line.strip()=="OK" for line in response.splitlines()):
         raise BridgeError("Snapshot "+verb+" not confirmed: "+response[:400])
     return response
 
-def ready_after_restore(bridge,serial,identity,package):
-    deadline=time.monotonic()+90
-    while time.monotonic()<deadline:
+class RestoreTimeout(BridgeError):
+    pass
+
+
+def ready_after_restore(bridge, serial, avd, identity, package, checkpoint, *, timeout=90):
+    """Poll transient ADB failures under one deadline and verify guest rollback."""
+    started = time.monotonic()
+    deadline = started + timeout
+    attempts = 0
+    reconnected = False
+    last_problem = "no probe completed"
+
+    def remaining(calls=1):
+        budget = deadline - time.monotonic()
+        if budget <= 0:
+            raise RestoreTimeout(f"Restore readiness timed out after {attempts} probes: {last_problem}")
+        return min(5, budget / calls)
+
+    while True:
+        remaining()
+        attempts += 1
         try:
-            bridge.ready(serial)
-            observed=bridge.identity(serial)
-            if any(observed.get(k)!=identity.get(k) for k in ("api","fingerprint")):
+            status = next((d.state for d in bridge.devices(timeout=remaining()) if d.serial == serial), "missing")
+            if status == "offline" and not reconnected and time.monotonic() - started >= 3:
+                if bridge.avd_name(serial, timeout=remaining()) != avd:
+                    raise ValueError("Emulator AVD changed during restore")
+                reconnected = True
+                bridge.reconnect_emulator(serial, timeout=remaining())
+                raise BridgeError("Requested reconnect for the offline emulator transport")
+            if status != "device":
+                raise BridgeError(f"ADB transport is {status}")
+            bridge.ready(serial, timeout=remaining(2))
+            if bridge.avd_name(serial, timeout=remaining()) != avd:
+                raise ValueError("Emulator AVD changed during restore")
+            observed = bridge.identity(serial, timeout=remaining(3))
+            if not all(observed.get(k) for k in ("api", "fingerprint")):
+                raise BridgeError("Restored Android build identity unavailable")
+            if any(observed[k] != identity[k] for k in ("api", "fingerprint")):
                 raise ValueError("Restored emulator build identity changed")
-            if bridge.installed(serial,package):raise ValueError("Checkpoint restore did not remove target package")
-            return
-        except BridgeError:
-            time.sleep(1)
-    raise BridgeError("Emulator did not become ready after checkpoint restore")
+            if bridge.installed(serial, package, timeout=remaining()):
+                raise ValueError("Checkpoint restore did not remove target package")
+            if bridge.checkpoint_marker(serial, checkpoint, timeout=remaining()):
+                raise ValueError("Checkpoint restore did not roll back the guest marker")
+            return {"attempts": attempts, "reconnect_requested": reconnected,
+                    "elapsed_seconds": round(time.monotonic() - started, 3)}
+        except RestoreTimeout:
+            raise
+        except BridgeError as exc:
+            last_problem = str(exc)[:300]
+            time.sleep(min(1, remaining()))
+
 
 def validate_branches(branches):
     if not isinstance(branches,list) or not 2<=len(branches)<=6:raise ValueError("Choose 2–6 snapshot branches")
@@ -77,22 +114,37 @@ def snapshot_campaign(store,bridge,serial,apk,branches,authorized,cancel=None,no
         # Refuse unfinished snapshot campaigns in this workspace.
         for old in directory.glob("aegis_*.json"):
             previous=json.loads(old.read_text())
-            if previous.get("serial")==serial and previous.get("state") not in ("completed","recovered"):
+            if previous.get("serial")==serial and previous.get("state") not in ("preflight", "completed", "recovered"):
                 raise ValueError("Unfinished checkpoint campaign: inspect "+old.name+" and recover manually")
         if bridge.installed(serial,package):raise ValueError("Target package must be absent at checkpoint")
-        identity=bridge.identity(serial)
-        if not identity.get("fingerprint"):raise ValueError("Device build identity unavailable")
-        report["device"]=identity
-        update("saving")
-        mark_recovery(serial,name,path,lock_root)
-        saved=False
+        identity = bridge.identity(serial)
+        if not all(identity.get(key) for key in ("api", "fingerprint")):
+            raise ValueError("Device build identity unavailable")
+        avd = bridge.avd_name(serial)
+        report.update(device=identity, avd=avd, restores=[])
+        update("preflight")
+        mark_recovery(serial, name, path, lock_root)
+        checkpoint_may_exist = False
+
+        def restore(stage):
+            update(stage)
+            if bridge.avd_name(serial) != avd:
+                raise ValueError("Emulator AVD changed before restore")
+            if not bridge.checkpoint_marker(serial, name, create=True):
+                raise BridgeError("Guest rollback marker could not be verified before restore")
+            console(bridge, serial, "load", name)
+            evidence = ready_after_restore(bridge, serial, avd, identity, package, name)
+            report["restores"].append({"stage": stage, **evidence})
+
         try:
-            console(bridge,serial,"save",name);saved=True;update("checkpoint_saved")
+            update("saving")
+            checkpoint_may_exist = True
+            console(bridge, serial, "save", name)
+            update("checkpoint_saved")
             for branch in report["branches"]:
-                if cancel and cancel.is_set():break
-                update("restoring")
-                console(bridge,serial,"load",name)
-                ready_after_restore(bridge,serial,identity,package)
+                if cancel and cancel.is_set():
+                    break
+                restore("restoring")
                 update("executing")
                 spec=RunSpec(serial,package,str(apk),1,42,True,branch["expected_text"],True,branch["scenario"])
                 rid=runner(spec,store,bridge,cancel,notify,inspector=inspector,
@@ -101,16 +153,19 @@ def snapshot_campaign(store,bridge,serial,apk,branches,authorized,cancel=None,no
                 branch.update(run=rid,status=result["run"]["state"],evidence_integrity=result["evidence_integrity"],
                               ledger_integrity=result.get("ledger_integrity"),verdicts=[e["payload"]["outcome"] for e in result["events"] if e["kind"]=="verdict"])
                 update("branch_recorded")
-            update("final_restore")
-            console(bridge,serial,"load",name)
-            ready_after_restore(bridge,serial,identity,package)
+            restore("final_restore")
             update("deleting_checkpoint")
-            console(bridge,serial,"delete",name)
-            report["cancelled"]=bool(cancel and cancel.is_set());update("completed")
-            clear_recovery(serial,lock_root)
+            if bridge.avd_name(serial) != avd:
+                raise ValueError("Emulator AVD changed before checkpoint deletion")
+            console(bridge, serial, "delete", name)
+            checkpoint_may_exist = False
+            report["cancelled"] = bool(cancel and cancel.is_set())
+            update("completed")
+            clear_recovery(serial, lock_root)
         except Exception as exc:
-            report["reason"]=str(exc)[:1000]
-            report["checkpoint_may_exist"]=saved or report["state"]=="saving"
+            report["reason"] = str(exc)[:1000]
+            report["failed_stage"] = report["state"]
+            report["checkpoint_may_exist"] = checkpoint_may_exist
             update("recovery_required")
     return report
 
@@ -129,7 +184,11 @@ def acknowledge_reset(store,bridge,serial,confirmed,lock_root=None):
         report=json.loads(journal.read_text(encoding="utf-8"))
         if report["serial"]!=serial or report["checkpoint"]!=data["checkpoint"]:raise ValueError("Recovery journal mismatch")
         bridge.ready(serial)
+        if report.get("avd") and bridge.avd_name(serial) != report["avd"]:
+            raise ValueError("Recovery requires the original disposable AVD")
         if bridge.installed(serial,report["package"]):raise ValueError("Target remains installed; reset emulator manually")
+        if report.get("avd") and bridge.checkpoint_marker(serial, report["checkpoint"]):
+            raise ValueError("Checkpoint marker remains in the guest; reset emulator manually")
         if any(r["serial"]==serial and r["state"]=="running" for r in store.runs()):
             raise ValueError("Unfinished runs require recovery before acknowledgement")
         report["state"]="recovered";report["recovery_note"]="Operator confirmed manual reset; target absence verified; no automatic checkpoint deletion"

@@ -68,8 +68,15 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP "AEGIS-Setup-Test"
           $p = Start-Process -FilePath $setup.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$target`"") -Wait -PassThru
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
-          $p = Start-Process -FilePath (Join-Path $target 'AEGIS-Studio.exe') -ArgumentList '--smoke' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          $app = Join-Path $target 'AEGIS-Studio.exe'
+          foreach ($platform in @('offscreen', 'windows')) {
+            $env:QT_QPA_PLATFORM = $platform
+            foreach ($scale in @('1', '1.25', '1.5', '2')) {
+              $env:QT_SCALE_FACTOR = $scale
+              $p = Start-Process -FilePath $app -ArgumentList '--smoke' -Wait -PassThru
+              if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+            }
+          }
           $p = Start-Process -FilePath (Join-Path $target 'unins000.exe') -ArgumentList '/VERYSILENT' -Wait -PassThru
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
       - if: runner.os == 'Windows'

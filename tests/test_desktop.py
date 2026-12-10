@@ -6,6 +6,7 @@ import unittest
 try:
     from PySide6.QtWidgets import QApplication
     from aegis.desktop import Studio
+    from aegis.typography import create_application, verify_text_rendering
 except ImportError:
     QApplication = None
 
@@ -13,7 +14,7 @@ except ImportError:
 class DesktopSmoke(unittest.TestCase):
     def test_pages_and_empty_states(self):
         os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
-        app=QApplication.instance() or QApplication([])
+        app=QApplication.instance() or create_application([])
         with tempfile.TemporaryDirectory() as d:
             win=Studio(d)
             win.show()
@@ -23,6 +24,9 @@ class DesktopSmoke(unittest.TestCase):
                 self.assertEqual(win.stack.currentIndex(),win.pages[name])
                 out=Path("build/ui-verification");out.mkdir(parents=True,exist_ok=True)
                 self.assertTrue(win.grab().save(str(out/(name.lower().replace(" ","-")+".png"))))
+            for widget in (win.nav["Launchpad"], win.home_latest):
+                widget.ensurePolished()
+                verify_text_rendering(widget.font())
             self.assertEqual(len(win.pages),15)
             self.assertEqual(win.release_state.text(),"NOT CERTIFIED")
             self.assertEqual(win.metrics[0].text(),"0")
