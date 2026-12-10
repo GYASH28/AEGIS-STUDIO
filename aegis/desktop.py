@@ -4,7 +4,7 @@ import os
 import sys
 import threading
 from pathlib import Path
-from PySide6.QtCore import Qt, QThread, Signal, QTimer, QSize
+from PySide6.QtCore import Qt, QThread, Signal, Slot, QTimer, QSize
 from PySide6.QtGui import QPixmap, QFont, QPainter, QColor, QLinearGradient, QPen
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QStackedWidget, QFrame, QComboBox, QLineEdit, QSpinBox, QCheckBox,
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
 from .adb import Bridge, inspect_apk
 from .engine import RunSpec, execute
 from .store import Store
+from .bundle import export_bundle
 
 STYLE = """
 QWidget { background: #0c1020; color: #e8eafa; font-family: 'Segoe UI'; font-size: 13px; }
@@ -100,7 +101,7 @@ class Studio(QMainWindow):
     def __init__(self, root=None):
         super().__init__()
         self.store=Store(root or Path.home()/".aegis")
-        self.bridge=Bridge();self.worker=None;self.selected_run=None;self.observations=[]
+        self.bridge=Bridge();self.worker=None;self.selected_run=None;self.observations=[];self.completion=None
         self.setWindowTitle("AEGIS Studio — Android Quality Intelligence")
         self.resize(1440,900);self.setMinimumSize(1024,650)
         self.setStyleSheet(STYLE)
@@ -110,7 +111,7 @@ class Studio(QMainWindow):
         r=QVBoxLayout(rail);r.setContentsMargins(14,20,14,16);r.setSpacing(8)
         brand=label("◈  AEGIS Studio","section");r.addWidget(brand);r.addWidget(label("ANDROID QUALITY INTELLIGENCE","eyebrow"));r.addSpacing(24)
         self.nav={};self.stack=QStackedWidget()
-        for name in ["Launchpad","Run Builder","Live Laboratory","Evidence Theater","Application Universe","Device Lab","Release Cockpit"]:
+        for name in ["Launchpad","Run Builder","Live Laboratory","Evidence Theater","Application Universe","Contract Studio","Defect Inbox","Device Lab","Release Cockpit"]:
             b=button(name,lambda _,n=name:self.go(n));b.setObjectName("nav");b.setCheckable(True)
             self.nav[name]=b;r.addWidget(b)
         r.addStretch()
@@ -124,7 +125,7 @@ class Studio(QMainWindow):
         c.addWidget(self.stack,1);layout.addWidget(content,1)
         self.pages={}
         self.build_home();self.build_builder();self.build_live();self.build_evidence()
-        self.build_graph();self.build_devices();self.build_release()
+        self.build_graph();self.build_contracts();self.build_defects();self.build_devices();self.build_release()
         self.go("Launchpad");self.refresh()
 
     def page(self,name,subtitle):
@@ -138,6 +139,7 @@ class Studio(QMainWindow):
         for n,b in self.nav.items():b.setChecked(n==name)
         if name=="Evidence Theater" or name=="Application Universe":self.load_selected()
         if name=="Release Cockpit":self.update_release()
+        if name in ("Contract Studio","Defect Inbox"):self.load_selected()
 
     def build_home(self):
         l=self.page("Launchpad","Your local Android quality command center")
@@ -166,6 +168,8 @@ class Studio(QMainWindow):
         self.steps=QSpinBox();self.steps.setRange(0,25);self.steps.setValue(0)
         self.seed=QSpinBox();self.seed.setRange(0,2147483647);self.seed.setValue(42)
         grid=QGridLayout();grid.addWidget(label("Action budget (0 = smoke only)"),0,0);grid.addWidget(self.steps,0,1);grid.addWidget(label("Deterministic seed"),1,0);grid.addWidget(self.seed,1,1);pl.addLayout(grid)
+        self.expected=QLineEdit();self.expected.setMaxLength(256);self.expected.setPlaceholderText("Optional exact text after final requested step")
+        pl.addWidget(label("Explicit functional assertion"));pl.addWidget(self.expected)
         self.consent=QCheckBox("I authorize testing on a dedicated test device with synthetic data.")
         pl.addWidget(self.consent)
         pl.addWidget(label("Automated taps are emulator-only. Fresh install refuses existing packages. Device isolation is your responsibility. Captures remain local.","muted"))
@@ -195,7 +199,7 @@ class Studio(QMainWindow):
         self.shot=label("No evidence selected","muted");self.shot.setAlignment(Qt.AlignmentFlag.AlignCenter);self.shot.setMinimumSize(180,240);pl.addWidget(self.shot,1);split.addWidget(p)
         p,pl=panel("Evidence inspector")
         self.inspector=QPlainTextEdit();self.inspector.setReadOnly(True);pl.addWidget(self.inspector,1)
-        pl.addWidget(button("Export report JSON",self.export));split.addWidget(p)
+        pl.addWidget(button("Export report JSON",self.export));pl.addWidget(button("Export evidence bundle",self.export_bundle));split.addWidget(p)
         split.setSizes([240,380,410]);l.addWidget(split,1)
 
     def build_graph(self):
@@ -203,6 +207,25 @@ class Studio(QMainWindow):
         p,pl=panel("Observed paths")
         self.graph=QListWidget();pl.addWidget(self.graph,1)
         self.graph_note=label("No observations yet.","muted");pl.addWidget(self.graph_note);l.addWidget(p,1)
+
+    def build_contracts(self):
+        l=self.page("Contract Studio","Deterministic assertions, independent of exploration")
+        p,pl=panel("Selected campaign / recorded verdicts")
+        self.contracts=QListWidget();pl.addWidget(self.contracts,1)
+        pl.addWidget(label("An explicit exact-text check can be authored in Run Builder. If its requested observation is not reached, it is not counted as a pass.","muted"))
+        pl.addWidget(button("Author a new campaign assertion",lambda:self.go("Run Builder"),True));l.addWidget(p,1)
+
+    def build_defects(self):
+        l=self.page("Defect Inbox","Recorded findings only • select one to inspect evidence")
+        p,pl=panel("Selected campaign")
+        self.findings=QListWidget()
+        self.findings.itemDoubleClicked.connect(self.open_finding)
+        pl.addWidget(self.findings,1);l.addWidget(p,1)
+
+    def open_finding(self,item):
+        row=item.data(Qt.ItemDataRole.UserRole)
+        self.go("Evidence Theater")
+        self.timeline.setCurrentRow(row)
 
     def build_devices(self):
         l=self.page("Device Lab","Real ADB inventory, authorization and availability")
@@ -223,14 +246,21 @@ class Studio(QMainWindow):
     def task(self,fn,done):
         if self.worker and self.worker.isRunning():
             QMessageBox.information(self,"Busy","A worker is already active.");return
-        self.worker=Worker(fn);self.worker.result.connect(done);self.worker.error.connect(self.worker_error)
+        self.completion=done
+        self.worker=Worker(fn);self.worker.result.connect(self.worker_result);self.worker.error.connect(self.worker_error)
         self.worker.event.connect(self.on_event);self.worker.finished.connect(self.worker_finished)
         self.start_btn.setEnabled(False);self.worker.start()
 
+    @Slot(object)
+    def worker_result(self,result):
+        if self.completion:self.completion(result)
+
+    @Slot(str)
     def worker_error(self,message):
         self.live_status.setText("Worker error");self.live_log.appendPlainText(message)
         QMessageBox.warning(self,"Operation incomplete",message)
 
+    @Slot()
     def worker_finished(self):
         self.start_btn.setEnabled(True);self.cancel_btn.setEnabled(False)
         self.engine_state.setText("No active campaign")
@@ -252,7 +282,7 @@ class Studio(QMainWindow):
 
     def start(self):
         spec=RunSpec(self.device_select.currentData() or "",self.package.text().strip(),
-                     self.apk.text() or None,self.steps.value(),self.seed.value(),self.consent.isChecked())
+                     self.apk.text() or None,self.steps.value(),self.seed.value(),self.consent.isChecked(),self.expected.text() or None)
         try:spec.validate()
         except ValueError as exc:QMessageBox.warning(self,"Check campaign",str(exc));return
         self.live_log.clear();self.live_shot.clear();self.live_shot.setText("Waiting for first observation")
@@ -267,6 +297,7 @@ class Studio(QMainWindow):
         if self.worker and self.worker.isRunning():
             self.worker.cancel.set();self.live_status.setText("Cancellation requested");self.cancel_btn.setEnabled(False)
 
+    @Slot(object)
     def on_event(self,e):
         self.live_log.appendPlainText(e["kind"]+"  "+json.dumps(e["payload"],ensure_ascii=False))
         if e["kind"]=="observation":self.show_image(self.live_shot,e["payload"]["screenshot"])
@@ -310,13 +341,18 @@ class Studio(QMainWindow):
     def load_selected(self):
         self.timeline.clear();self.graph.clear();self.inspector.clear();self.shot.clear()
         self.shot.setText("Select an observation")
-        self.observations=[]
+        self.observations=[];self.contracts.clear();self.findings.clear()
         if not self.selected_run:
             self.graph_note.setText("No observations yet.");return
         self.observations=self.store.events(self.selected_run)
         states=[]
-        for e in self.observations:
+        for index,e in enumerate(self.observations):
             self.timeline.addItem(f'{e["seq"]:03d}  {e["kind"]}')
+            if e["kind"]=="verdict":
+                self.contracts.addItem(e["payload"]["outcome"].upper()+"  •  "+e["payload"]["expected"]+"  /  "+e["payload"]["reason"])
+            if e["kind"]=="finding":
+                item=QListWidgetItem(e["payload"]["severity"].upper()+"  •  "+e["payload"]["detail"])
+                item.setData(Qt.ItemDataRole.UserRole,index);self.findings.addItem(item)
             if e["kind"]=="observation":
                 state=e["payload"]["state"];states.append(state)
                 self.graph.addItem(f'{len(states):02d}   {state}   •   {e["payload"]["nodes"]} visible nodes')
@@ -344,6 +380,15 @@ class Studio(QMainWindow):
         if path:
             try:Path(path).write_text(json.dumps(self.store.report(self.selected_run),indent=2),encoding="utf-8")
             except OSError as exc:QMessageBox.warning(self,"Export failed",str(exc))
+
+    def export_bundle(self):
+        if not self.selected_run:return
+        answer=QMessageBox.question(self,"Sensitive local evidence","The archive can contain private screenshots and UI text. Export locally?")
+        if answer!=QMessageBox.StandardButton.Yes:return
+        path,_=QFileDialog.getSaveFileName(self,"Export evidence bundle","aegis-evidence.zip","ZIP (*.zip)")
+        if path:
+            try:export_bundle(self.store,self.selected_run,path)
+            except (OSError,ValueError) as exc:QMessageBox.warning(self,"Export failed",str(exc))
 
     def closeEvent(self,event):
         if self.worker and self.worker.isRunning():

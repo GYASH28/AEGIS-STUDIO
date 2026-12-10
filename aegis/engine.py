@@ -7,6 +7,7 @@ import random
 import re
 import time
 import threading
+from .oracle import visible_text
 from .adb import BridgeError, package_name, serial_name, inspect_apk, parse_nodes, actions_for
 
 @dataclass(frozen=True)
@@ -17,12 +18,15 @@ class RunSpec:
     steps: int = 0
     seed: int = 42
     authorized: bool = False
+    expected_text: str | None = None
 
     def validate(self):
         serial_name(self.serial)
         package_name(self.package)
         if type(self.steps) is not int or not 0 <= self.steps <= 25:
             raise ValueError("Action budget must be between 0 and 25")
+        if self.expected_text is not None and (not isinstance(self.expected_text,str) or not self.expected_text.strip() or len(self.expected_text)>256):
+            raise ValueError("Expected text must contain 1–256 characters")
         if not self.authorized:
             raise ValueError("Explicit authorization for a dedicated test device is required")
         if self.steps and not self.serial.startswith("emulator-"):
@@ -77,6 +81,7 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
         bridge.launch(spec.serial,spec.package)
         rng = random.Random(spec.seed)
         visited = set()
+        last_observation = None
         for i in range(spec.steps+1):
             check()
             if cancel.wait(0.8):
@@ -89,8 +94,9 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
             if not any(n.get("package")==spec.package for n in nodes):
                 raise BridgeError("Target UI not observable")
             state = fingerprint(nodes,spec.package)
-            event("observation",{"step":i,"state":state,"screenshot":store.put(shot),
-                                 "hierarchy":store.put(hierarchy),"nodes":len(nodes)})
+            last_observation={"step":i,"state":state,"screenshot":store.put(shot),
+                              "hierarchy":store.put(hierarchy),"nodes":len(nodes)}
+            event("observation",last_observation)
             if i==spec.steps:
                 break
             candidates = [a for a in actions_for(nodes,spec.package) if (state,a) not in visited]
@@ -118,11 +124,29 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
                     for block in re.split(r"FATAL EXCEPTION",logs)[1:])
         event("diagnostic",{"kind":"crash_buffer","target_fatal_exception":crash,
                             "scope":"Best effort; ANRs and native crashes not certified"})
+        assertion_failed=False
+        if spec.expected_text is not None:
+            # If the budget was not completed, the final-step contract was not exercised.
+            if last_observation is None or last_observation["step"]!=spec.steps:
+                event("verdict",{"oracle":"visible-text-exact/1","outcome":"not_run",
+                                 "expected":spec.expected_text,"reason":"Requested final step not reached"})
+            else:
+                evidence=last_observation["hierarchy"]
+                verdict=visible_text(parse_nodes(store.get(evidence)),spec.package,spec.expected_text)
+                event("verdict",{**verdict,"evidence":evidence,"step":spec.steps})
+                assertion_failed=verdict["outcome"]=="fail"
+                if assertion_failed:
+                    event("finding",{"severity":"high","type":"explicit_contract_failure",
+                                     "detail":verdict["reason"],"evidence":evidence})
         if crash:
             event("finding",{"severity":"critical","type":"target_java_crash","detail":"Target fatal exception observed"})
             state,reason="failed","Target crash observed"
+        elif assertion_failed:
+            state,reason="failed","Explicit final observation contract violated"
+        elif spec.expected_text is not None and last_observation["step"]!=spec.steps:
+            state,reason="inconclusive","Requested final step not reached"
         else:
-            state,reason="observed","Bounded observations complete; no semantic correctness claim"
+            state,reason="observed","Bounded observations complete; not a release certification"
     except InterruptedError as exc:
         state,reason="cancelled",str(exc)
     except Exception as exc:

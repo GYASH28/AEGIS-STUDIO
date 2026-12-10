@@ -31,3 +31,6 @@ The approved visual direction is obsidian, violet and cyan, with cinematic launc
 
 ## Known limitations
 APK-only observation may miss protected surfaces, WebView/custom rendering semantics, native crashes, ANRs and silent logic defects. Captures can contain sensitive data: use synthetic accounts and keep them local. ADB itself is privileged and this build is not a security sandbox. Cancellation occurs between bounded operations; install can take up to 180 seconds. A stopped worker leaves a durable active record; explicit CLI recovery requires operator confirmation. No arbitrary command execution or automatic updates to existing packages. No release certification.
+
+### First explicit oracle
+The final requested observation supports an exact visible-text assertion; absence from a successfully observed target hierarchy is a contract failure. Unreached steps are not run. This is not equivalent to semantic application correctness. Portable local ZIP evidence exports bind each artifact by SHA-256. Native Contract Studio and Defect Inbox expose recorded outcomes, and queued Qt worker signals are handled by UI-owned slots.

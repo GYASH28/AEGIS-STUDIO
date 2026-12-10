@@ -25,4 +25,6 @@ An interrupted process leaves a locked active run. Only once you have independen
 
 `python -m unittest discover -s tests -v` exercises core contracts with a fake transport; desktop smoke checks require the desktop extra. CI builds unsigned standalone desktop directories, not signed installers. Install the Android SDK separately. No unknown APKs on personal devices. See [engineering constraints](docs/ENGINEERING.md).
 
-The seven workspaces are native and use real local data. Advanced visual/performance/security oracles, cloud/device-farm adapters, AI, automatic repairs and comparative benchmarking are not implemented yet. No invented readiness percentages. No guarantee of complete coverage.
+The nine workspaces are native and use real local data. Advanced visual/performance/security oracles, cloud/device-farm adapters, AI, automatic repairs and comparative benchmarking are not implemented yet. No invented readiness percentages. No guarantee of complete coverage.
+
+Use `--expected-text "Ready"` to assert exact UI text at the final requested observation (not a business-logic guarantee). `aegis bundle RUN_ID evidence.zip` exports a hash-verifiable report plus evidence. Review private data before sharing. Windows setup, when built successfully, is available as an unsigned Actions artifact.

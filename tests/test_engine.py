@@ -71,6 +71,25 @@ class TestEngine(unittest.TestCase):
         with self.assertRaises(RuntimeError): self.store.finish(r,"observed","invalid")
         with self.assertRaises(RuntimeError): self.store.append(r,"late",{})
         self.store.start("emulator-5554",PKG,{})
+    def test_explicit_contract_and_bundle(self):
+        import zipfile,json
+        from aegis.bundle import export_bundle
+        f=Fake()
+        f.hierarchy=lambda *args:XML.replace(b'clickable="true"',b'text="Ready" clickable="true"')
+        run=execute(RunSpec("emulator-5554",PKG,authorized=True,expected_text="Ready"),self.store,f)
+        result=self.store.report(run)
+        self.assertEqual(next(e["payload"]["outcome"] for e in result["events"] if e["kind"]=="verdict"),"pass")
+        path=Path(self.tmp.name)/"evidence.zip"
+        export_bundle(self.store,run,path)
+        with zipfile.ZipFile(path) as z:
+            m=json.loads(z.read("manifest.json"))
+            import hashlib
+            for digest in m["sha256"]:
+                self.assertEqual(hashlib.sha256(z.read("blobs/"+digest)).hexdigest(),digest)
+        with self.assertRaises(FileExistsError):export_bundle(self.store,run,path)
+        run=execute(RunSpec("emulator-5554",PKG,authorized=True,expected_text="Wrong"),self.store,f)
+        self.assertEqual(self.store.report(run)["run"]["state"],"failed")
+
     def test_identity_mismatch(self):
         with self.assertRaises(ValueError):
             execute(RunSpec("emulator-5554",PKG,apk="missing.apk",authorized=True),

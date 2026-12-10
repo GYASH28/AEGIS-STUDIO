@@ -5,6 +5,7 @@ from pathlib import Path
 from .adb import Bridge, inspect_apk
 from .engine import RunSpec, execute
 from .store import Store
+from .bundle import export_bundle
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="aegis")
@@ -20,9 +21,13 @@ def main(argv=None):
     p.add_argument("--apk")
     p.add_argument("--steps",type=int,default=0)
     p.add_argument("--seed",type=int,default=42)
+    p.add_argument("--expected-text",help="Exact target text required in final requested observation")
     p.add_argument("--authorized-test-device",action="store_true",required=True)
     p = commands.add_parser("report")
     p.add_argument("run")
+    p = commands.add_parser("bundle")
+    p.add_argument("run")
+    p.add_argument("destination")
     p = commands.add_parser("recover")
     p.add_argument("run")
     p.add_argument("--confirm-worker-stopped",action="store_true",required=True)
@@ -37,8 +42,10 @@ def main(argv=None):
             result=store.runs()
         elif args.command=="run":
             run=execute(RunSpec(args.serial,args.package,args.apk,args.steps,args.seed,
-                                args.authorized_test_device),store,Bridge())
+                                args.authorized_test_device,args.expected_text),store,Bridge())
             result=store.report(run)
+        elif args.command=="bundle":
+            result={"bundle":str(export_bundle(store,args.run,args.destination))}
         elif args.command=="recover":
             store.finish(args.run,"interrupted","Operator confirmed worker stopped; reset test device before reuse")
             result=store.report(args.run)
