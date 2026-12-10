@@ -38,6 +38,19 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
           script: python scripts/emulator_verify.py
+      - name: Render native UI with actual captured evidence
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xkb1 libxcb-shape0
+          python -m pip install ".[desktop]"
+          python scripts/capture_workspace.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-ui-real-android-run
+          path: build/real-ui-verification/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:

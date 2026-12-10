@@ -2,7 +2,7 @@ import argparse
 from dataclasses import asdict
 import json
 from pathlib import Path
-from .adb import Bridge, inspect_apk
+from .adb import Bridge, inspect_apk, doctor
 from .engine import RunSpec, execute
 from .store import Store
 from .bundle import export_bundle
@@ -12,6 +12,7 @@ def main(argv=None):
     parser.add_argument("--data",default=str(Path.home()/".aegis"))
     commands = parser.add_subparsers(dest="command",required=True)
     commands.add_parser("devices")
+    commands.add_parser("doctor")
     commands.add_parser("runs")
     p = commands.add_parser("inspect")
     p.add_argument("apk")
@@ -36,6 +37,8 @@ def main(argv=None):
         store = Store(args.data)
         if args.command=="devices":
             result=[asdict(d) for d in Bridge().devices()]
+        elif args.command=="doctor":
+            result=doctor()
         elif args.command=="inspect":
             result={"package":inspect_apk(args.apk)}
         elif args.command=="runs":

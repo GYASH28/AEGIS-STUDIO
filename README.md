@@ -28,3 +28,5 @@ An interrupted process leaves a locked active run. Only once you have independen
 The nine workspaces are native and use real local data. Advanced visual/performance/security oracles, cloud/device-farm adapters, AI, automatic repairs and comparative benchmarking are not implemented yet. No invented readiness percentages. No guarantee of complete coverage.
 
 Use `--expected-text "Ready"` to assert exact UI text at the final requested observation (not a business-logic guarantee). `aegis bundle RUN_ID evidence.zip` exports a hash-verifiable report plus evidence. Review private data before sharing. Windows setup, when built successfully, is available as an unsigned Actions artifact.
+
+Run `aegis doctor` to locate Android SDK executables. Ctrl+K opens native workspace search. Common Android Studio SDK installation paths are recognized automatically.

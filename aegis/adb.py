@@ -17,10 +17,13 @@ class BridgeError(RuntimeError):
 
 def sdk_tool(name):
     suffix = ".exe" if os.name == "nt" else ""
-    roots = [os.environ.get("ANDROID_HOME"), os.environ.get("ANDROID_SDK_ROOT")]
+    roots = [os.environ.get("ANDROID_HOME"), os.environ.get("ANDROID_SDK_ROOT"),
+             str(Path.home() / "Android" / "Sdk"), str(Path.home() / "Library" / "Android" / "sdk")]
+    if os.environ.get("LOCALAPPDATA"):
+        roots.append(str(Path(os.environ["LOCALAPPDATA"]) / "Android" / "Sdk"))
     for root in filter(None, roots):
         base = Path(root)
-        candidates = [base / "platform-tools" / (name + suffix)]
+        candidates = [base / "platform-tools" / (name + suffix),base / "emulator" / (name + suffix)]
         candidates += sorted(base.glob("build-tools/*/" + name + suffix), reverse=True)
         for candidate in candidates:
             if candidate.is_file():
@@ -199,3 +202,7 @@ def actions_for(nodes, package):
             actions.append(((x1+x2)//2, (y1+y2)//2, node.get("resource-id",""),
                             node.get("text","")[:100], node.get("content-desc","")[:100]))
     return sorted(set(actions))
+
+
+def doctor():
+    return {name: sdk_tool(name) for name in ("adb","aapt","emulator")}

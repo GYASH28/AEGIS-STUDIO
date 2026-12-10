@@ -4,13 +4,13 @@ import os
 import sys
 import threading
 from pathlib import Path
-from PySide6.QtCore import Qt, QThread, Signal, Slot, QTimer, QSize
-from PySide6.QtGui import QPixmap, QFont, QPainter, QColor, QLinearGradient, QPen
+from PySide6.QtCore import Qt, QThread, Signal, Slot, QTimer, QSize, QPointF, QRectF
+from PySide6.QtGui import QPixmap, QFont, QPainter, QColor, QLinearGradient, QPen, QPainterPath, QBrush, QShortcut, QKeySequence, QIcon
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QStackedWidget, QFrame, QComboBox, QLineEdit, QSpinBox, QCheckBox,
     QFileDialog, QListWidget, QListWidgetItem, QPlainTextEdit, QSplitter, QMessageBox,
-    QScrollArea, QGridLayout, QProgressBar)
-from .adb import Bridge, inspect_apk
+    QScrollArea, QGridLayout, QProgressBar, QDialog, QListView, QGraphicsScene, QGraphicsView)
+from .adb import Bridge, inspect_apk, doctor
 from .engine import RunSpec, execute
 from .store import Store
 from .bundle import export_bundle
@@ -26,6 +26,10 @@ QLabel#eyebrow { color:#a99aff; font-size:11px; font-weight:600; }
 QLabel#title { font-size:27px; font-weight:600; }
 QLabel#metric { font-size:34px; font-weight:600; }
 QLabel#section { font-size:17px; font-weight:600; }
+QLabel#positive { color:#6be0cf; font-weight:600; }
+QLabel#caution { color:#f3c17d; font-weight:600; }
+QFrame#divider { background:#2a3047; max-height:1px; }
+QGraphicsView { background:#0d1220; border:1px solid #30364d; border-radius:9px; }
 QPushButton { background:#20263b; border:1px solid #343b56; border-radius:7px; padding:10px 13px; text-align:left; }
 QPushButton:hover { background:#303951; border-color:#8270dd; }
 QPushButton:focus { border:2px solid #ab9cff; }
@@ -76,26 +80,115 @@ class Worker(QThread):
         try:self.result.emit(self.task(self.cancel,self.event.emit))
         except Exception as exc:self.error.emit(str(exc))
 
+def nav_icon(index):
+    pix=QPixmap(20,20);pix.fill(Qt.GlobalColor.transparent)
+    p=QPainter(pix);p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QPen(QColor("#a9accf"),1.45,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap))
+    if index==0:
+        p.drawRoundedRect(3,3,6,6,1,1);p.drawRoundedRect(11,3,6,6,1,1)
+        p.drawRoundedRect(3,11,6,6,1,1);p.drawRoundedRect(11,11,6,6,1,1)
+    elif index==1:
+        for y,x in [(5,7),(10,13),(15,9)]:
+            p.drawLine(3,y,17,y);p.setBrush(QColor("#141a2b"));p.drawEllipse(QPointF(x,y),2,2)
+    elif index in (2,7):
+        p.drawRoundedRect(5,2,10,16,2,2);p.drawLine(8,15,12,15)
+    elif index==3:
+        p.drawRoundedRect(2,4,16,12,2,2);p.drawLine(5,8,15,8);p.drawLine(5,12,11,12)
+    elif index==4:
+        p.drawLine(5,5,15,5);p.drawLine(5,5,10,15);p.drawLine(15,5,10,15)
+        for x,y in [(5,5),(15,5),(10,15)]:p.setBrush(QColor("#141a2b"));p.drawEllipse(QPointF(x,y),2.7,2.7)
+    elif index in (5,8):
+        path=QPainterPath(QPointF(10,2));path.lineTo(17,5);path.lineTo(16,12);path.lineTo(10,18);path.lineTo(4,12);path.lineTo(3,5);path.closeSubpath();p.drawPath(path)
+        p.drawLine(7,10,9,12);p.drawLine(9,12,13,8)
+    else:
+        p.drawRoundedRect(3,4,14,13,2,2);p.drawLine(7,8,13,8);p.drawLine(7,12,13,12)
+    p.end()
+    return QIcon(pix)
+
 class Banner(QWidget):
+    """Original vector illustration, not an image of the reference interface."""
     def __init__(self):
-        super().__init__();self.setMinimumHeight(210)
+        super().__init__();self.setMinimumHeight(232)
+        self.setAccessibleName("AEGIS: Engineering certainty. Android quality command center.")
     def paintEvent(self,event):
         p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w,h=self.width(),self.height()
-        grad=QLinearGradient(0,0,w,h)
-        grad.setColorAt(0,QColor("#14182b"));grad.setColorAt(.55,QColor("#171a35"));grad.setColorAt(1,QColor("#483368"))
-        p.setPen(Qt.PenStyle.NoPen);p.setBrush(grad);p.drawRoundedRect(self.rect(),14,14)
-        for j in range(8):
-            p.setPen(QPen(QColor(164,139,255,25+j*4),1))
-            p.drawEllipse(int(w*.56+j*15),int(-h*.45+j*9),int(w*.65),int(h*1.45))
-        p.setPen(QColor("#b6a9ff"));p.setFont(QFont("Segoe UI",10,QFont.Weight.DemiBold))
-        p.drawText(24,36,"A E G I S   /   A N D R O I D   L A B")
-        p.setPen(QColor("#f5f1ff"));p.setFont(QFont("Georgia",27))
-        p.drawText(24,88,"Engineering certainty.")
-        p.setPen(QColor("#bac2d9"));p.setFont(QFont("Segoe UI",11))
-        p.drawText(24,125,"Observe real behavior. Investigate with evidence.")
-        p.drawText(24,149,"Ship only what has been verified.")
-        p.setPen(QColor("#6be0cf"));p.drawText(24,183,"LOCAL WORKSPACE  /  EARLY ACCESS")
+        clip=QPainterPath();clip.addRoundedRect(QRectF(0,0,w,h),12,12);p.setClipPath(clip)
+        base=QLinearGradient(0,0,w,h);base.setColorAt(0,QColor("#11172a"));base.setColorAt(.57,QColor("#202041"));base.setColorAt(1,QColor("#3e355d"))
+        p.fillRect(self.rect(),base)
+        # Layered landscape silhouettes; all shapes are generated from vector geometry.
+        p.setPen(Qt.PenStyle.NoPen);p.setBrush(QColor("#bd8bde"));p.setOpacity(.23)
+        p.drawEllipse(QRectF(w*.74,-h*.33,h*.94,h*.94));p.setOpacity(1)
+        layers=[("#655180",[(.39,1),(.57,.58),(.63,.48),(.68,.60),(.79,.20),(.87,.43),(.94,.30),(1,.51),(1,1)]),
+                ("#363656",[(.30,1),(.50,.76),(.59,.59),(.65,.69),(.77,.42),(.81,.51),(.90,.24),(1,.61),(1,1)]),
+                ("#1c2945",[(.37,1),(.57,.81),(.68,.64),(.73,.73),(.85,.51),(.90,.61),(1,.44),(1,1)]),
+                ("#131c31",[(.37,1),(.56,.89),(.69,.77),(.80,.83),(.92,.68),(1,.77),(1,1)])]
+        for color,pts in layers:
+            path=QPainterPath(QPointF(pts[0][0]*w,pts[0][1]*h))
+            for x,y in pts[1:]:path.lineTo(x*w,y*h)
+            path.closeSubpath();p.fillPath(path,QColor(color))
+        ridge=QPainterPath(QPointF(w*.65,h*.69));ridge.lineTo(w*.77,h*.42);ridge.lineTo(w*.81,h*.51);ridge.lineTo(w*.90,h*.24);ridge.lineTo(w*.94,h*.40)
+        p.setPen(QPen(QColor(224,165,227,125),1.3));p.drawPath(ridge)
+        veil=QLinearGradient(0,0,w,0);veil.setColorAt(0,QColor("#11172a"));veil.setColorAt(.48,QColor(17,23,42,235));veil.setColorAt(.80,QColor(17,23,42,0))
+        p.fillRect(self.rect(),veil)
+        p.setPen(QColor("#c2b5ff"));p.setFont(QFont("Segoe UI",9,QFont.Weight.DemiBold))
+        p.drawText(24,34,"A E G I S   /   P R O J E C T   L A U N C H P A D")
+        p.setPen(QColor("#f5f1ff"));p.setFont(QFont("Georgia",25 if w>=620 else 20))
+        p.drawText(24,83,"Your Android quality")
+        p.drawText(24,122,"command center.")
+        p.setPen(QColor("#c5cde0"));p.setFont(QFont("Segoe UI",10))
+        p.drawText(24,156,"Observe real behavior. Investigate with evidence.")
+        p.drawText(24,177,"Ship only what has been verified.")
+        p.setPen(QColor("#6be0cf"));p.drawText(24,208,"LOCAL LABORATORY  /  EARLY ACCESS")
+
+class GateDial(QWidget):
+    def __init__(self):
+        super().__init__();self.setMinimumHeight(132)
+        self.setAccessibleName("Release not certified. Required verification lanes are not complete.")
+    def paintEvent(self,event):
+        p=QPainter(self);p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        size=min(120,self.height()-10,self.width()-12);x=(self.width()-size)/2;y=5
+        rect=QRectF(x,y,size,size)
+        for i in range(5):
+            p.setPen(QPen(QColor("#4b4568"),7,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap))
+            p.drawArc(rect.adjusted(7,7,-7,-7),(220-i*52)*16, -41*16)
+        p.setPen(QColor("#f0e5ff"));p.setFont(QFont("Segoe UI",23,QFont.Weight.DemiBold))
+        p.drawText(rect,Qt.AlignmentFlag.AlignCenter,"—")
+        p.setFont(QFont("Segoe UI",9));p.setPen(QColor("#c9bedc"))
+        p.drawText(QRectF(x,y+size*.60,size,size*.3),Qt.AlignmentFlag.AlignCenter,"Unverified")
+        p.end()
+
+class StateCanvas(QGraphicsView):
+    """An observed transition map with a text-equivalent list alongside it."""
+    def __init__(self):
+        self.graph_scene=QGraphicsScene()
+        super().__init__(self.graph_scene)
+        self.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.setAccessibleName("Observed application transition graph; equivalent path list beside it")
+        self.setMinimumHeight(200)
+
+    def set_states(self,states):
+        scene=self.graph_scene;scene.clear()
+        if not states:
+            t=scene.addText("No recorded states. Run a campaign to discover paths.")
+            t.setDefaultTextColor(QColor("#a4abc5"));t.setPos(15,15)
+            scene.setSceneRect(0,0,560,240);return
+        unique=list(dict.fromkeys(states))
+        positions={s:(55+(i%4)*158,60+(i//4)*106) for i,s in enumerate(unique)}
+        edge_set=set(zip(states,states[1:]))
+        pen=QPen(QColor("#9b83dc"),1.6)
+        for a,b in edge_set:
+            x,y=positions[a];xx,yy=positions[b]
+            if a==b:
+                scene.addEllipse(x+70,y-12,32,28,pen);continue
+            scene.addLine(x+52,y+21,xx+52,yy+21,pen)
+            dot=scene.addEllipse(xx+49,yy+18,6,6,QPen(Qt.PenStyle.NoPen),QBrush(QColor("#c8adff")))
+        for i,s in enumerate(unique):
+            x,y=positions[s]
+            scene.addRect(x,y,105,42,QPen(QColor("#7862b8"),1.3),QBrush(QColor("#211e39")))
+            t=scene.addText("State "+str(i+1));t.setDefaultTextColor(QColor("#efebff"));t.setPos(x+5,y+1)
+            sub=scene.addText(s[:8]);sub.setDefaultTextColor(QColor("#b1a5d1"));sub.setPos(x+5,y+19)
+        scene.setSceneRect(scene.itemsBoundingRect().adjusted(-24,-24,24,24))
 
 class Studio(QMainWindow):
     def __init__(self, root=None):
@@ -103,30 +196,47 @@ class Studio(QMainWindow):
         self.store=Store(root or Path.home()/".aegis")
         self.bridge=Bridge();self.worker=None;self.selected_run=None;self.observations=[];self.completion=None
         self.setWindowTitle("AEGIS Studio — Android Quality Intelligence")
-        self.resize(1440,900);self.setMinimumSize(1024,650)
+        self.resize(1440,900);self.setMinimumSize(1120,690)
         self.setStyleSheet(STYLE)
         outer=QWidget();self.setCentralWidget(outer)
         layout=QHBoxLayout(outer);layout.setContentsMargins(0,0,0,0);layout.setSpacing(0)
-        rail=QFrame();rail.setObjectName("rail");rail.setFixedWidth(208)
-        r=QVBoxLayout(rail);r.setContentsMargins(14,20,14,16);r.setSpacing(8)
-        brand=label("◈  AEGIS Studio","section");r.addWidget(brand);r.addWidget(label("ANDROID QUALITY INTELLIGENCE","eyebrow"));r.addSpacing(24)
+        rail=QFrame();rail.setObjectName("rail");rail.setFixedWidth(204)
+        r=QVBoxLayout(rail);r.setContentsMargins(13,18,13,15);r.setSpacing(5)
+        brand=label("◈  AEGIS Studio","section");r.addWidget(brand);r.addWidget(label("Android quality intelligence","muted"));r.addSpacing(19)
         self.nav={};self.stack=QStackedWidget()
-        for name in ["Launchpad","Run Builder","Live Laboratory","Evidence Theater","Application Universe","Contract Studio","Defect Inbox","Device Lab","Release Cockpit"]:
+        for index,name in enumerate(["Launchpad","Run Builder","Live Laboratory","Evidence Theater","Application Universe","Contract Studio","Defect Inbox","Device Lab","Release Cockpit"]):
+            if index in (0,3,7):
+                r.addSpacing(7);r.addWidget(label({0:"WORKSPACE",3:"INVESTIGATE",7:"VERIFY"}[index],"eyebrow"))
             b=button(name,lambda _,n=name:self.go(n));b.setObjectName("nav");b.setCheckable(True)
-            self.nav[name]=b;r.addWidget(b)
+            b.setIcon(nav_icon(index));b.setIconSize(QSize(19,19));self.nav[name]=b;r.addWidget(b)
         r.addStretch()
         r.addWidget(label("ENGINE  /  LOCAL","eyebrow"))
         self.engine_state=label("No active campaign","muted");r.addWidget(self.engine_state)
         r.addWidget(label("v0.1  •  experimental","muted"))
         layout.addWidget(rail)
         content=QWidget();c=QVBoxLayout(content);c.setContentsMargins(26,20,26,20);c.setSpacing(16)
-        top=QHBoxLayout();top.addWidget(label("WORKSPACE  /  LOCAL PROJECT","eyebrow"));top.addStretch()
+        top=QHBoxLayout();top.addWidget(label("AEGIS  /  LOCAL WORKSPACE","eyebrow"),1);top.addWidget(button("Search workspaces     Ctrl+K",self.command_palette));top.addStretch()
         top.addWidget(button("Refresh",self.refresh));top.addWidget(button("New campaign",lambda:self.go("Run Builder"),True));c.addLayout(top)
         c.addWidget(self.stack,1);layout.addWidget(content,1)
         self.pages={}
         self.build_home();self.build_builder();self.build_live();self.build_evidence()
         self.build_graph();self.build_contracts();self.build_defects();self.build_devices();self.build_release()
         self.go("Launchpad");self.refresh()
+        shortcut=QShortcut(QKeySequence("Ctrl+K"),self);shortcut.activated.connect(self.command_palette);self.command_shortcut=shortcut
+
+    def command_palette(self):
+        d=QDialog(self);d.setWindowTitle("AEGIS / Open workspace");d.resize(480,420)
+        l=QVBoxLayout(d);q=QLineEdit();q.setPlaceholderText("Type a workspace name…");l.addWidget(q)
+        items=QListWidget();l.addWidget(items,1)
+        def populate(text):
+            items.clear()
+            for name in self.pages:
+                if text.casefold() in name.casefold():items.addItem(name)
+            if items.count():items.setCurrentRow(0)
+        def launch():
+            if items.currentItem():self.go(items.currentItem().text());d.accept()
+        q.textChanged.connect(populate);q.returnPressed.connect(launch);items.itemDoubleClicked.connect(lambda _:launch())
+        l.addWidget(button("Open selected workspace",launch,True));populate("");q.setFocus();d.exec()
 
     def page(self,name,subtitle):
         w=QWidget();l=QVBoxLayout(w);l.setContentsMargins(0,0,0,0);l.setSpacing(14)
@@ -143,17 +253,33 @@ class Studio(QMainWindow):
 
     def build_home(self):
         l=self.page("Launchpad","Your local Android quality command center")
-        l.addWidget(Banner())
-        row=QHBoxLayout()
-        self.metrics=[]
-        for t in ("Recorded campaigns","Observed sessions","Confirmed crashes","Unresolved sessions"):
-            p,pl=panel();pl.addWidget(label(t,"muted"));v=label("—","metric");pl.addWidget(v);self.metrics.append(v);row.addWidget(p)
-        l.addLayout(row)
-        p,pl=panel("Recent campaigns")
-        self.history=QListWidget();self.history.itemDoubleClicked.connect(self.open_history)
-        pl.addWidget(self.history,1)
-        pl.addWidget(button("Open selected evidence",self.open_history))
-        l.addWidget(p,1)
+        columns=QHBoxLayout();columns.setSpacing(14)
+        left=QVBoxLayout();left.setSpacing(12);left.addWidget(Banner())
+        p,pl=panel()
+        header=QHBoxLayout();header.addWidget(label("Campaign history","section"));header.addStretch()
+        header.addWidget(button("Configure run",lambda:self.go("Run Builder"),True));pl.addLayout(header)
+        row=QHBoxLayout();self.metrics=[]
+        for t in ("Campaigns","Observed","Failed","Unresolved"):
+            col=QVBoxLayout();col.addWidget(label(t,"muted"));v=label("—","metric");col.addWidget(v);self.metrics.append(v);row.addLayout(col,1)
+        pl.addLayout(row)
+        self.history_empty=label("No campaigns recorded. Start by connecting a dedicated emulator and selecting an Android package.","muted")
+        pl.addWidget(self.history_empty)
+        self.history=QListWidget();self.history.itemDoubleClicked.connect(self.open_history);pl.addWidget(self.history,1)
+        self.open_btn=button("Open selected evidence  →",self.open_history);pl.addWidget(self.open_btn)
+        left.addWidget(p,1);columns.addLayout(left,65)
+        right=QVBoxLayout();p,pl=panel("Release dossier")
+        pl.addWidget(label("EVIDENCE-BACKED DECISION","eyebrow"))
+        pl.addWidget(GateDial())
+        pl.addWidget(label("NOT CERTIFIED","caution"))
+        for name in ("Functional contracts","Visual & accessibility","Physical performance","Security controls","Regression coverage"):
+            pl.addWidget(label("○   "+name+"  /  not verified","muted"))
+        pl.addWidget(button("Inspect release requirements",lambda:self.go("Release Cockpit")))
+        right.addWidget(p)
+        p,pl=panel("Laboratory setup")
+        info=doctor();self.setup_state=label("ADB "+("detected" if info["adb"] else "not detected")+"   •   Build-Tools "+("detected" if info["aapt"] else "not detected"),"muted")
+        pl.addWidget(self.setup_state);pl.addWidget(label("Use an isolated emulator with synthetic data. No cloud account is required.","muted"))
+        pl.addWidget(button("Open Device Lab",lambda:self.go("Device Lab"),True));right.addWidget(p,1)
+        columns.addLayout(right,35);l.addLayout(columns,1)
 
     def build_builder(self):
         l=self.page("Run Builder","Configure an authorized, bounded Android campaign")
@@ -189,24 +315,31 @@ class Studio(QMainWindow):
         split.addWidget(p);split.setSizes([440,650]);l.addWidget(split,1)
 
     def build_evidence(self):
-        l=self.page("Evidence Theater","Select a recorded campaign, then inspect its synchronized observations")
-        self.run_select=QComboBox();self.run_select.currentIndexChanged.connect(self.run_changed)
-        l.addWidget(self.run_select)
+        l=self.page("Evidence Theater","Inspect a recorded campaign • synchronized device evidence and event sequence")
+        self.run_select=QComboBox();self.run_select.currentIndexChanged.connect(self.run_changed);l.addWidget(self.run_select)
         split=QSplitter(Qt.Orientation.Horizontal)
-        p,pl=panel("Timeline")
-        self.timeline=QListWidget();self.timeline.currentRowChanged.connect(self.select_event);pl.addWidget(self.timeline,1);split.addWidget(p)
-        p,pl=panel("Captured device")
-        self.shot=label("No evidence selected","muted");self.shot.setAlignment(Qt.AlignmentFlag.AlignCenter);self.shot.setMinimumSize(180,240);pl.addWidget(self.shot,1);split.addWidget(p)
+        p,pl=panel("Observed journey")
+        self.evidence_path=QListWidget();self.evidence_path.itemClicked.connect(lambda item:self.timeline.setCurrentRow(item.data(Qt.ItemDataRole.UserRole)))
+        pl.addWidget(self.evidence_path,1);pl.addWidget(label("Select an observed state to focus its evidence.","muted"));split.addWidget(p)
+        p,pl=panel("Device replay")
+        self.shot=label("No evidence selected","muted");self.shot.setAlignment(Qt.AlignmentFlag.AlignCenter);self.shot.setMinimumSize(170,220);pl.addWidget(self.shot,1);split.addWidget(p)
         p,pl=panel("Evidence inspector")
         self.inspector=QPlainTextEdit();self.inspector.setReadOnly(True);pl.addWidget(self.inspector,1)
         pl.addWidget(button("Export report JSON",self.export));pl.addWidget(button("Export evidence bundle",self.export_bundle));split.addWidget(p)
-        split.setSizes([240,380,410]);l.addWidget(split,1)
+        split.setSizes([235,410,420]);l.addWidget(split,1)
+        p,pl=panel("Synchronized event timeline")
+        self.timeline=QListWidget();self.timeline.setFlow(QListView.Flow.LeftToRight)
+        self.timeline.setWrapping(False);self.timeline.setHorizontalScrollMode(QListView.ScrollMode.ScrollPerPixel)
+        self.timeline.setFixedHeight(78);self.timeline.currentRowChanged.connect(self.select_event)
+        pl.addWidget(self.timeline);l.addWidget(p)
 
     def build_graph(self):
-        l=self.page("Application Universe","Observed state transitions, not a claim of complete coverage")
-        p,pl=panel("Observed paths")
-        self.graph=QListWidget();pl.addWidget(self.graph,1)
-        self.graph_note=label("No observations yet.","muted");pl.addWidget(self.graph_note);l.addWidget(p,1)
+        l=self.page("Application Universe","Explore observed transitions without claiming full application coverage")
+        split=QSplitter(Qt.Orientation.Horizontal);p,pl=panel("State map")
+        self.graph_canvas=StateCanvas();pl.addWidget(self.graph_canvas,1);split.addWidget(p)
+        p,pl=panel("Path index");self.graph=QListWidget();pl.addWidget(self.graph,1)
+        self.graph_note=label("No observations yet.","muted");pl.addWidget(self.graph_note);split.addWidget(p)
+        split.setSizes([720,300]);l.addWidget(split,1)
 
     def build_contracts(self):
         l=self.page("Contract Studio","Deterministic assertions, independent of exploration")
@@ -232,6 +365,7 @@ class Studio(QMainWindow):
         p,pl=panel("Connected devices")
         self.device_list=QListWidget();pl.addWidget(self.device_list,1)
         self.adb_note=label("Discover devices to check the Android SDK.","muted");pl.addWidget(self.adb_note)
+        self.tool_status=label("\n".join(name+"  /  "+(path or "Not found") for name,path in doctor().items()),"muted");pl.addWidget(self.tool_status)
         pl.addWidget(button("Refresh device inventory",self.discover,True));l.addWidget(p,1)
 
     def build_release(self):
@@ -268,6 +402,7 @@ class Studio(QMainWindow):
     def discover(self):
         def done(devices):
             self.device_list.clear();self.device_select.clear()
+            self.tool_status.setText("\n".join(name+"  /  "+(path or "Not found") for name,path in doctor().items()))
             for d in devices:
                 self.device_list.addItem(d.serial+"  •  "+d.state+"  "+d.detail)
                 if d.state=="device":self.device_select.addItem(d.serial,d.serial)
@@ -316,7 +451,7 @@ class Studio(QMainWindow):
         values=[len(runs),sum(r["state"]=="observed" for r in runs),sum(r["state"]=="failed" for r in runs),
                 sum(r["state"] in ("inconclusive","running","interrupted","cancelled") for r in runs)]
         for w,v in zip(self.metrics,values):w.setText(str(v))
-        self.history.clear();self.run_select.blockSignals(True);self.run_select.clear()
+        self.history.clear();self.history_empty.setVisible(not runs);self.open_btn.setEnabled(bool(runs));self.run_select.blockSignals(True);self.run_select.clear()
         for r in runs:
             desc=r["package"]+"    /    "+r["state"].upper()+"    /    "+r["id"][:8]
             item=QListWidgetItem(desc);item.setData(Qt.ItemDataRole.UserRole,r["id"]);self.history.addItem(item)
@@ -339,7 +474,7 @@ class Studio(QMainWindow):
         self.selected_run=self.run_select.currentData();self.load_selected()
 
     def load_selected(self):
-        self.timeline.clear();self.graph.clear();self.inspector.clear();self.shot.clear()
+        self.timeline.clear();self.graph.clear();self.evidence_path.clear();self.inspector.clear();self.shot.clear();self.graph_canvas.set_states([])
         self.shot.setText("Select an observation")
         self.observations=[];self.contracts.clear();self.findings.clear()
         if not self.selected_run:
@@ -355,7 +490,9 @@ class Studio(QMainWindow):
                 item.setData(Qt.ItemDataRole.UserRole,index);self.findings.addItem(item)
             if e["kind"]=="observation":
                 state=e["payload"]["state"];states.append(state)
+                item=QListWidgetItem(f'Step {e["payload"]["step"]}  /  {state[:8]}');item.setData(Qt.ItemDataRole.UserRole,index);self.evidence_path.addItem(item)
                 self.graph.addItem(f'{len(states):02d}   {state}   •   {e["payload"]["nodes"]} visible nodes')
+        self.graph_canvas.set_states(states)
         self.graph_note.setText(f"{len(set(states))} distinct observed fingerprints / {len(states)} observations. Unknown states are not counted as covered.")
         for i,e in enumerate(self.observations):
             if e["kind"]=="observation":self.timeline.setCurrentRow(i);break
