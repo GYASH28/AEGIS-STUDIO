@@ -40,3 +40,6 @@ Optional Android dumpsys HWUI framestats and memory PSS collectors preserve raw 
 
 ### Investigation workspaces
 The 15 native workspaces now include same-size exact screenshot comparison, collected HWUI frame history, manual reproduction plan export, read-only trusted local Git diff review, persistent draft/reviewed rule versions and local storage settings. Screenshot evidence is bracketed by matching hierarchies and target foreground checks; this reduces startup inconsistencies but is not atomic capture. Reproduction is manual, repair is read-only, rule reviews are not automated policy. No fake visual or performance findings.
+
+### Static security and initial benchmark
+Use Android SDK apksigner (https://developer.android.com/tools/apksigner) and manifest inspection aligned with OWASP MASTG (https://mas.owasp.org/MASTG/techniques/android/MASTG-TECH-0150/). Only explicit attributes are interpreted; defaults, runtime data handling, network and authorization remain unverified. Seeded logic and crash APKs are owned fixtures for controlled known-defect tests. The benchmark reports counts, uncertainty and unknowns; not competitor superiority or blind-discovery recall.

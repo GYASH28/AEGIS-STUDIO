@@ -8,6 +8,8 @@ from .store import Store
 from .bundle import export_bundle
 from .replay import replay
 from .matrix import campaign
+from .security import audit
+from .benchmark import evaluate
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="aegis")
@@ -16,6 +18,10 @@ def main(argv=None):
     commands.add_parser("devices")
     commands.add_parser("doctor")
     commands.add_parser("runs")
+    p = commands.add_parser("audit-apk")
+    p.add_argument("apk")
+    p = commands.add_parser("benchmark")
+    p.add_argument("cases")
     p = commands.add_parser("inspect")
     p.add_argument("apk")
     p = commands.add_parser("run")
@@ -52,6 +58,12 @@ def main(argv=None):
             result=[asdict(d) for d in Bridge().devices()]
         elif args.command=="doctor":
             result=doctor()
+        elif args.command=="audit-apk":
+            result=audit(args.apk)
+        elif args.command=="benchmark":
+            file=Path(args.cases)
+            if file.stat().st_size>1024*1024:raise ValueError("Benchmark manifest too large")
+            result=evaluate(json.loads(file.read_text()))
         elif args.command=="inspect":
             result={"package":inspect_apk(args.apk)}
         elif args.command=="runs":

@@ -4,9 +4,15 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Set ANDROID_HOME}}"
 BT="$SDK/build-tools/35.0.0"
 JAR="$SDK/platforms/android-35/android.jar"
-OUT="$ROOT/build/fixture"
-mkdir -p "$OUT/classes" "$OUT/dex"
-javac -source 8 -target 8 -classpath "$JAR" -d "$OUT/classes" "$ROOT/fixtures/android/MainActivity.java"
+VARIANT="${1:-clean}"
+case "$VARIANT" in clean) OUT="$ROOT/build/fixture";; logic) OUT="$ROOT/build/fixture-logic";; crash) OUT="$ROOT/build/fixture-crash";; *) exit 2;; esac
+mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/src"
+cp "$ROOT/fixtures/android/MainActivity.java" "$OUT/src/MainActivity.java"
+case "$VARIANT" in
+  logic) sed -i 's/count++/count+=2/' "$OUT/src/MainActivity.java";;
+  crash) sed -i 's/count++;text.setText("AEGIS fixture: "+count);/throw new IllegalStateException("AEGIS seeded crash");/' "$OUT/src/MainActivity.java";;
+esac
+javac -source 8 -target 8 -classpath "$JAR" -d "$OUT/classes" "$OUT/src/MainActivity.java"
 "$BT/d8" --lib "$JAR" --output "$OUT/dex" "$OUT/classes/com/aegis/fixture/MainActivity.class"
 "$BT/aapt" package -f -M "$ROOT/fixtures/android/AndroidManifest.xml" -I "$JAR" -F "$OUT/unsigned.apk"
 python - "$OUT" <<'PY'

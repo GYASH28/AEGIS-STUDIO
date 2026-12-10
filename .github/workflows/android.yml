@@ -29,7 +29,10 @@ jobs:
         with:
           packages: platform-tools platforms;android-35 build-tools;35.0.0
       - name: Build fixture APK
-        run: bash scripts/build_fixture.sh
+        run: |
+          bash scripts/build_fixture.sh clean
+          bash scripts/build_fixture.sh logic
+          bash scripts/build_fixture.sh crash
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35

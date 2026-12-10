@@ -51,3 +51,21 @@ for scenario,expected in [("background_resume","AEGIS fixture: 1"),("process_res
     assert any(e["kind"]=="action" and e["payload"].get("scenario")==scenario for e in branch["events"])
     assert any(e["kind"]=="verdict" and e["payload"]["outcome"]=="pass" for e in branch["events"])
 Path("build/android-evidence/lifecycle-branches.json").write_text(json.dumps(branches,indent=2))
+
+# Known seeded defects: clean control, incorrect increment and target crash.
+from aegis.security import audit
+from aegis.benchmark import evaluate
+security=audit(apk)
+Path("build/android-evidence/apk-security.json").write_text(json.dumps(security,indent=2))
+assert security["signature"]["status"]=="verified",security
+cases=[{"id":"clean","defective":False,"outcome":"not_detected","run":run}]
+for variant,kind in [("logic","explicit_contract_failure"),("crash","target_java_crash")]:
+    bridge.device(serial,["uninstall",pkg],timeout=60)
+    variant_apk=f"build/fixture-{variant}/fixture.apk"
+    rid=execute(RunSpec(serial,pkg,variant_apk,1,42,True,"AEGIS fixture: 1",True),store,bridge)
+    result=store.report(rid)
+    detected=any(e["kind"]=="finding" and e["payload"]["type"]==kind for e in result["events"])
+    cases.append({"id":variant,"defective":True,"outcome":"detected" if detected else "unknown" if result["run"]["state"]=="inconclusive" else "not_detected","run":rid})
+metrics=evaluate(cases)
+Path("build/android-evidence/seeded-benchmark.json").write_text(json.dumps({"cases":cases,"metrics":metrics},indent=2))
+assert metrics["tp"]==2 and metrics["fp"]==0 and metrics["unknown"]==0,metrics

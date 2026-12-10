@@ -17,6 +17,7 @@ from .bundle import export_bundle
 from .investigation import reproduction_plan, inspect_git
 from .visual import compare_png
 from .replay import replay
+from .security import audit
 
 STYLE = """
 QWidget { background: #0c1020; color: #e8eafa; font-family: 'Segoe UI'; font-size: 13px; }
@@ -540,7 +541,14 @@ class Studio(QMainWindow):
         self.release_detail=label("A bounded smoke or exploration run cannot establish release readiness.","muted");pl.addWidget(self.release_detail)
         for name in ("Semantic correctness","Physical-device performance","Accessibility","Security verification","Full regression coverage"):
             pl.addWidget(label("○  "+name+" — not verified"))
-        l.addWidget(p);l.addStretch()
+        l.addWidget(p)
+        p,pl=panel("APK security screening")
+        self.audit_text=QPlainTextEdit();self.audit_text.setReadOnly(True);self.audit_text.setPlaceholderText("Choose an authorized APK for local manifest and signature inspection.");pl.addWidget(self.audit_text,1)
+        pl.addWidget(button("Inspect APK signature & manifest",self.audit_apk,True));l.addWidget(p,1)
+
+    def audit_apk(self):
+        path,_=QFileDialog.getOpenFileName(self,"Select authorized APK","","Android APK (*.apk)")
+        if path:self.task(lambda cancel,emit:audit(path),lambda result:self.audit_text.setPlainText(json.dumps(result,indent=2)))
 
     def task(self,fn,done):
         if self.worker and self.worker.isRunning():
