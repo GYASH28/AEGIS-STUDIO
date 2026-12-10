@@ -30,3 +30,5 @@ The nine workspaces are native and use real local data. Advanced visual/performa
 Use `--expected-text "Ready"` to assert exact UI text at the final requested observation (not a business-logic guarantee). `aegis bundle RUN_ID evidence.zip` exports a hash-verifiable report plus evidence. Review private data before sharing. Windows setup, when built successfully, is available as an unsigned Actions artifact.
 
 Run `aegis doctor` to locate Android SDK executables. Ctrl+K opens native workspace search. Common Android Studio SDK installation paths are recognized automatically.
+
+Use `--diagnostics` to collect actual HWUI frame history, memory PSS and heuristic accessibility screening. Availability is reported per collector; emulator metrics cannot certify hardware performance.

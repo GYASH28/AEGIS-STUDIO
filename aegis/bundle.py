@@ -4,6 +4,7 @@ import os
 import uuid
 from pathlib import Path
 import zipfile
+from .store import evidence_refs
 
 def export_bundle(store,run,destination):
     report=store.report(run)
@@ -11,10 +12,7 @@ def export_bundle(store,run,destination):
         raise ValueError("Corrupted or missing evidence; export refused")
     if report["run"]["state"]=="running":
         raise ValueError("Wait for the run to finish before exporting")
-    hashes=set()
-    for e in report["events"]:
-        if e["kind"]=="observation":
-            hashes.update(e["payload"][k] for k in ("screenshot","hierarchy"))
+    hashes=set(evidence_refs(report["events"]))
     destination=Path(destination).expanduser().resolve()
     if destination.exists():
         raise FileExistsError("Choose a new bundle filename")

@@ -23,6 +23,7 @@ def main(argv=None):
     p.add_argument("--steps",type=int,default=0)
     p.add_argument("--seed",type=int,default=42)
     p.add_argument("--expected-text",help="Exact target text required in final requested observation")
+    p.add_argument("--diagnostics",action="store_true",help="Collect HWUI frame history, memory and accessibility screening")
     p.add_argument("--authorized-test-device",action="store_true",required=True)
     p = commands.add_parser("report")
     p.add_argument("run")
@@ -45,7 +46,7 @@ def main(argv=None):
             result=store.runs()
         elif args.command=="run":
             run=execute(RunSpec(args.serial,args.package,args.apk,args.steps,args.seed,
-                                args.authorized_test_device,args.expected_text),store,Bridge())
+                                args.authorized_test_device,args.expected_text,args.diagnostics),store,Bridge())
             result=store.report(run)
         elif args.command=="bundle":
             result={"bundle":str(export_bundle(store,args.run,args.destination))}

@@ -14,7 +14,7 @@ store=Store("build/android-evidence")
 apk="build/fixture/fixture.apk"
 pkg=inspect_apk(apk)
 assert pkg=="com.aegis.fixture",pkg
-run=execute(RunSpec(serial,pkg,apk,1,42,True,"AEGIS fixture: 1"),store,bridge)
+run=execute(RunSpec(serial,pkg,apk,1,42,True,"AEGIS fixture: 1",True),store,bridge)
 report=store.report(run)
 Path("build/android-evidence/report.json").write_text(json.dumps(report,indent=2))
 print(json.dumps(report,indent=2))
@@ -27,3 +27,6 @@ texts=[n.get("text") for n in parse_nodes(store.get(observed[-1]["payload"]["hie
 assert "AEGIS fixture: 1" in texts,texts
 assert report["release_gate"]=="not_certified"
 assert any(e["kind"]=="verdict" and e["payload"]["outcome"]=="pass" for e in report["events"])
+
+assert {e["payload"]["kind"] for e in report["events"] if e["kind"]=="measurement"}=={"frame_stats","memory"}
+assert any(e["kind"]=="heuristic" for e in report["events"])

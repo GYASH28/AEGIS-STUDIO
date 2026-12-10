@@ -296,6 +296,7 @@ class Studio(QMainWindow):
         grid=QGridLayout();grid.addWidget(label("Action budget (0 = smoke only)"),0,0);grid.addWidget(self.steps,0,1);grid.addWidget(label("Deterministic seed"),1,0);grid.addWidget(self.seed,1,1);pl.addLayout(grid)
         self.expected=QLineEdit();self.expected.setMaxLength(256);self.expected.setPlaceholderText("Optional exact text after final requested step")
         pl.addWidget(label("Explicit functional assertion"));pl.addWidget(self.expected)
+        self.diagnostics=QCheckBox("Collect frame history, memory and accessibility screening");self.diagnostics.setChecked(True);pl.addWidget(self.diagnostics)
         self.consent=QCheckBox("I authorize testing on a dedicated test device with synthetic data.")
         pl.addWidget(self.consent)
         pl.addWidget(label("Automated taps are emulator-only. Fresh install refuses existing packages. Device isolation is your responsibility. Captures remain local.","muted"))
@@ -417,7 +418,7 @@ class Studio(QMainWindow):
 
     def start(self):
         spec=RunSpec(self.device_select.currentData() or "",self.package.text().strip(),
-                     self.apk.text() or None,self.steps.value(),self.seed.value(),self.consent.isChecked(),self.expected.text() or None)
+                     self.apk.text() or None,self.steps.value(),self.seed.value(),self.consent.isChecked(),self.expected.text() or None,self.diagnostics.isChecked())
         try:spec.validate()
         except ValueError as exc:QMessageBox.warning(self,"Check campaign",str(exc));return
         self.live_log.clear();self.live_shot.clear();self.live_shot.setText("Waiting for first observation")

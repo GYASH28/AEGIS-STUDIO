@@ -8,6 +8,7 @@ import re
 import time
 import threading
 from .oracle import visible_text
+from .diagnostics import collect,parse_density,accessibility_hints
 from .adb import BridgeError, package_name, serial_name, inspect_apk, parse_nodes, actions_for
 
 @dataclass(frozen=True)
@@ -19,6 +20,7 @@ class RunSpec:
     seed: int = 42
     authorized: bool = False
     expected_text: str | None = None
+    diagnostics: bool = False
 
     def validate(self):
         serial_name(self.serial)
@@ -82,14 +84,23 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
         rng = random.Random(spec.seed)
         visited = set()
         last_observation = None
+        evidence_bytes=0
+        deadline=time.monotonic()+1200
+        density=None
+        if spec.diagnostics:
+            try:density=parse_density(bridge.device(spec.serial,["shell","wm","density"]))
+            except Exception:pass
         for i in range(spec.steps+1):
             check()
+            if time.monotonic()>deadline:raise BridgeError("Observation wall-time budget exceeded")
             if cancel.wait(0.8):
                 check()
             if bridge.foreground(spec.serial)!=spec.package:
                 raise BridgeError("Target not confirmed in foreground; exploration stopped")
             shot = bridge.screenshot(spec.serial)
             hierarchy = bridge.hierarchy(spec.serial)
+            evidence_bytes+=len(shot)+len(hierarchy)
+            if evidence_bytes>250*1024*1024 or len(shot)>32*1024*1024:raise BridgeError("Capture evidence budget exceeded")
             nodes = parse_nodes(hierarchy)
             if not any(n.get("package")==spec.package for n in nodes):
                 raise BridgeError("Target UI not observable")
@@ -97,6 +108,9 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
             last_observation={"step":i,"state":state,"screenshot":store.put(shot),
                               "hierarchy":store.put(hierarchy),"nodes":len(nodes)}
             event("observation",last_observation)
+            if spec.diagnostics:
+                hints=accessibility_hints(hierarchy,spec.package,density)
+                event("heuristic",{"kind":"accessibility","step":i,"evidence":last_observation["hierarchy"],"hints":hints,"density":density,"scope":"Screening only; not TalkBack or accessibility certification"})
             if i==spec.steps:
                 break
             candidates = [a for a in actions_for(nodes,spec.package) if (state,a) not in visited]
@@ -115,9 +129,10 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
             chosen = rng.choice(candidates)
             visited.add((state,chosen))
             event("action",{"type":"tap","x":chosen[0],"y":chosen[1],"resource":chosen[2],
-                            "label":chosen[3] or chosen[4]})
+                            "label":chosen[3] or chosen[4],"source_state":state})
             bridge.tap(spec.serial,*chosen[:2])
         check()
+        if spec.diagnostics:collect(bridge,spec.serial,spec.package,store,event)
         logs = bridge.crash_buffer(spec.serial,since)
         # Require process identity and a fatal exception in the same crash entry.
         crash = any(re.search(r"Process:\s*"+re.escape(spec.package)+r"(?:\:[\w.]+)?,\s*PID:", block)

@@ -34,3 +34,6 @@ APK-only observation may miss protected surfaces, WebView/custom rendering seman
 
 ### First explicit oracle
 The final requested observation supports an exact visible-text assertion; absence from a successfully observed target hierarchy is a contract failure. Unreached steps are not run. This is not equivalent to semantic application correctness. Portable local ZIP evidence exports bind each artifact by SHA-256. Native Contract Studio and Defect Inbox expose recorded outcomes, and queued Qt worker signals are handled by UI-owned slots.
+
+### Read-only diagnostics
+Optional Android dumpsys HWUI framestats and memory PSS collectors preserve raw output and distinguish unavailable data. Frame history may contain prior activity; it is not a controlled performance benchmark or presentation FPS. Accessibility screening uses observed XML labels and density-adjusted bounds, not actual accessibility focus behavior or guaranteed touch regions. These are heuristic findings, not release blockers. A 250 MiB capture budget and 20-minute soft observation-loop budget stop unbounded campaigns (individual ADB calls retain their own timeouts). Official reference: https://developer.android.com/tools/dumpsys and https://developer.android.com/guide/topics/ui/accessibility/apps.

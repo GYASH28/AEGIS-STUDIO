@@ -10,6 +10,16 @@ from contextlib import contextmanager
 
 TERMINAL = {"observed", "failed", "inconclusive", "cancelled", "interrupted"}
 
+def evidence_refs(events):
+    for e in events:
+        p=e["payload"]
+        if e["kind"]=="observation":
+            yield p["screenshot"];yield p["hierarchy"]
+        if e["kind"] in ("measurement","finding","verdict","heuristic"):
+            for k in ("raw","evidence"):
+                if k in p:yield p[k]
+
+
 class Store:
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve()
@@ -115,12 +125,9 @@ class Store:
         item["spec"] = json.loads(item["spec"])
         events = self.events(run)
         integrity = True
-        for event in events:
-            if event["kind"] == "observation":
-                for key in ("screenshot","hierarchy"):
-                    try:
-                        self.get(event["payload"][key])
-                    except (OSError,ValueError,KeyError):
-                        integrity = False
+        try:
+            for digest in set(evidence_refs(events)):self.get(digest)
+        except (OSError,ValueError,KeyError,TypeError):
+            integrity=False
         return {"schema":1,"run":item,"events":events,"evidence_integrity":integrity,
                 "release_gate":"not_certified","reason":"Exploration is not comprehensive release verification"}
