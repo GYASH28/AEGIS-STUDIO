@@ -49,3 +49,5 @@ New campaigns record an event hash chain and use host/user-level advisory device
 Repair review: `aegis check-patch REPO PATCH` checks text patch applicability without applying it. `aegis verify-repair FAILURE_RUN --serial emulator-5554 --apk corrected.apk --authorized-test-device` independently tests a different candidate APK against an original explicit-contract failure on a matched route. The package must be absent and the emulator build must match. A verified result applies only to that contract, not all regressions.
 
 The desktop supports synchronized run selection, event-sequence playback, graph navigation and changed-pixel masks. This is a functional native workspace, not a pixel-exact copy of the earlier cinematic concept.
+
+Authored flows: `aegis run --serial emulator-5554 --package com.aegis.fixture --apk fixture.apk --flow fixtures/android/increment-flow.json --authorized-test-device`. The JSON format supports initial text and up to 25 uniquely matched tap selectors, with explicit text checks at each step. A violated contract stops the flow; ambiguous selectors stop inconclusively. No arbitrary shell steps. Run Builder can load the same manifest.

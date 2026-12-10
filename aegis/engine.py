@@ -12,6 +12,7 @@ import shutil
 from .oracle import visible_text
 from .planner import novelty,model_choice,MODEL
 from .ownership import device_lock
+from .flows import validate_flow,select_control
 from .diagnostics import collect,parse_density,accessibility_hints
 from .adb import BridgeError, package_name, serial_name, inspect_apk, parse_nodes, actions_for
 
@@ -28,6 +29,7 @@ class RunSpec:
     scenario: str = "baseline"
     strategy: str = "novelty"
     local_model: str | None = None
+    flow: dict | None = None
 
     def validate(self):
         serial_name(self.serial)
@@ -38,6 +40,9 @@ class RunSpec:
             raise ValueError("Expected text must contain 1–256 characters")
         if not self.authorized:
             raise ValueError("Explicit authorization for a dedicated test device is required")
+        if self.flow is not None:
+            validate_flow(self.flow)
+            if len(self.flow["steps"])!=self.steps or self.scenario!="baseline":raise ValueError("Flow requires matching steps and baseline scenario")
         if self.strategy not in ("seeded","novelty","local_model"):raise ValueError("Unknown exploration strategy")
         if self.strategy=="local_model" and (not self.local_model or not MODEL.fullmatch(self.local_model)):
             raise ValueError("Provide an installed local Ollama model name")
@@ -143,6 +148,7 @@ def _execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=i
         visited = set()
         model_calls=0
         last_observation = None
+        flow_failed=False
         evidence_bytes=0
         deadline=time.monotonic()+1200
         density=None
@@ -182,11 +188,20 @@ def _execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=i
             if spec.diagnostics:
                 hints=accessibility_hints(hierarchy,spec.package,density)
                 event("heuristic",{"kind":"accessibility","step":i,"evidence":last_observation["hierarchy"],"hints":hints,"density":density,"scope":"Screening only; not TalkBack or accessibility certification"})
+            if spec.flow is not None:
+                expected=spec.flow["initial_text"] if i==0 else spec.flow["steps"][i-1]["expect_text"]
+                if expected is not None:
+                    verdict=visible_text(nodes,spec.package,expected)
+                    event("verdict",{**verdict,"evidence":last_observation["hierarchy"],"step":i,"contract":"authored_flow"})
+                    if verdict["outcome"]!="pass":
+                        flow_failed=True
+                        event("finding",{"severity":"high","type":"explicit_contract_failure","detail":verdict["reason"],"evidence":last_observation["hierarchy"]})
+                        break
             if i==spec.steps:
                 break
-            candidates = [a for a in actions_for(nodes,spec.package) if replay_actions is not None or (state,a) not in visited]
+            candidates = [a for a in actions_for(nodes,spec.package) if replay_actions is not None or spec.flow is not None or (state,a) not in visited]
             if not candidates:
-                if replay_actions is not None:raise BridgeError("Replay diverged: no eligible target")
+                if replay_actions is not None or spec.flow is not None:raise BridgeError("Required action has no eligible target")
                 event("coverage_limit",{"reason":"No untried eligible visible action"})
                 break
             check()
@@ -196,7 +211,7 @@ def _execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=i
             fresh = parse_nodes(bridge.hierarchy(spec.serial))
             candidates = [a for a in candidates if a in actions_for(fresh,spec.package)]
             if not candidates:
-                if replay_actions is not None:raise BridgeError("Replay diverged before action")
+                if replay_actions is not None or spec.flow is not None:raise BridgeError("Required action diverged before execution")
                 event("coverage_limit",{"reason":"UI changed before action"})
                 break
             if replay_actions is not None:
@@ -207,6 +222,9 @@ def _execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=i
                 if len(matched)!=1:raise BridgeError("Replay selector not uniquely matched")
                 chosen=matched[0]
                 event("replay_match",{"step":i,"source_state":state})
+            elif spec.flow is not None:
+                chosen=select_control(candidates,spec.flow["steps"][i]["selector"])
+                event("planner",{"strategy":"authored_flow","status":"unique_selector_matched"})
             else:
                 chosen=novelty(candidates,visited,rng) if spec.strategy!="seeded" else rng.choice(candidates)
                 if spec.strategy=="local_model" and model_calls<4 and len(candidates)>1:
@@ -252,8 +270,8 @@ def _execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=i
         if crash:
             event("finding",{"severity":"critical","type":"target_java_crash","detail":"Target fatal exception observed"})
             state,reason="failed","Target crash observed"
-        elif assertion_failed:
-            state,reason="failed","Explicit final observation contract violated"
+        elif assertion_failed or flow_failed:
+            state,reason="failed","Explicit observation contract violated"
         elif spec.expected_text is not None and last_observation["step"]!=spec.steps:
             state,reason="inconclusive","Requested final step not reached"
         else:

@@ -19,6 +19,7 @@ from .visual import compare_png
 from .replay import replay
 from .security import audit
 from .repair import verify_candidate,check_patch
+from .flows import load_flow
 
 STYLE = """
 QWidget { background: #0c1020; color: #e8eafa; font-family: 'Segoe UI'; font-size: 13px; }
@@ -368,6 +369,8 @@ class Studio(QMainWindow):
         pl.addLayout(grid)
         self.expected=QLineEdit();self.expected.setMaxLength(256);self.expected.setPlaceholderText("Exact text after final step (optional)")
         pl.addWidget(label("Explicit functional contract","eyebrow"));pl.addWidget(self.expected)
+        self.flow=None;self.flow_note=label("No authored flow selected","muted");pl.addWidget(self.flow_note)
+        row=QHBoxLayout();row.addWidget(button("Load authored JSON flow",self.choose_flow),1);row.addWidget(button("Clear flow",self.clear_flow));pl.addLayout(row)
         self.diagnostics=QCheckBox("Collect frame history, memory and accessibility screening");self.diagnostics.setChecked(True);pl.addWidget(self.diagnostics)
         pl.addStretch();pl.addWidget(label("Local model receives sanitized control identifiers only; if unavailable, novelty exploration continues.","muted"));split.addWidget(p)
         split.setSizes([430,600]);l.addWidget(split,1)
@@ -697,9 +700,19 @@ class Studio(QMainWindow):
         def done(pkg):self.apk.setText(path);self.package.setText(pkg)
         self.task(lambda cancel,emit:inspect_apk(path),done)
 
+    def choose_flow(self):
+        path,_=QFileDialog.getOpenFileName(self,"Choose authored UI contract","","JSON (*.json)")
+        if not path:return
+        try:
+            self.flow=load_flow(path);self.steps.setValue(len(self.flow["steps"]));self.scenario.setCurrentText("baseline");self.flow_note.setText(Path(path).name+" / "+str(len(self.flow["steps"]))+" steps")
+        except (OSError,ValueError) as exc:QMessageBox.warning(self,"Invalid flow",str(exc))
+
+    def clear_flow(self):
+        self.flow=None;self.flow_note.setText("No authored flow selected")
+
     def start(self):
         spec=RunSpec(self.device_select.currentData() or "",self.package.text().strip(),
-                     self.apk.text() or None,self.steps.value(),self.seed.value(),self.consent.isChecked(),self.expected.text() or None,self.diagnostics.isChecked(),self.scenario.currentText(),self.strategy.currentText(),self.model_name.text() or None)
+                     self.apk.text() or None,self.steps.value(),self.seed.value(),self.consent.isChecked(),self.expected.text() or None,self.diagnostics.isChecked(),self.scenario.currentText(),self.strategy.currentText(),self.model_name.text() or None,self.flow)
         try:spec.validate()
         except ValueError as exc:QMessageBox.warning(self,"Check campaign",str(exc));return
         self.live_log.clear();self.live_shot.clear();self.live_shot.setText("Waiting for first observation")

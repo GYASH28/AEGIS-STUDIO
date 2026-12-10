@@ -12,6 +12,7 @@ from .security import audit
 from .benchmark import evaluate
 from .ownership import device_lock
 from .repair import verify_candidate,check_patch
+from .flows import load_flow
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="aegis")
@@ -31,6 +32,7 @@ def main(argv=None):
     p.add_argument("--package",required=True)
     p.add_argument("--apk")
     p.add_argument("--steps",type=int,default=0)
+    p.add_argument("--flow",help="Authored JSON flow; overrides action count")
     p.add_argument("--seed",type=int,default=42)
     p.add_argument("--expected-text",help="Exact target text required in final requested observation")
     p.add_argument("--diagnostics",action="store_true",help="Collect HWUI frame history, memory and accessibility screening")
@@ -83,8 +85,10 @@ def main(argv=None):
         elif args.command=="runs":
             result=store.runs()
         elif args.command=="run":
-            run=execute(RunSpec(args.serial,args.package,args.apk,args.steps,args.seed,
-                                args.authorized_test_device,args.expected_text,args.diagnostics,args.scenario,args.strategy,args.local_model),store,Bridge())
+            flow=load_flow(args.flow) if args.flow else None
+            steps=len(flow["steps"]) if flow else args.steps
+            run=execute(RunSpec(args.serial,args.package,args.apk,steps,args.seed,
+                                args.authorized_test_device,args.expected_text,args.diagnostics,args.scenario,args.strategy,args.local_model,flow),store,Bridge())
             result=store.report(run)
         elif args.command=="matrix":
             branchfile=Path(args.branches)

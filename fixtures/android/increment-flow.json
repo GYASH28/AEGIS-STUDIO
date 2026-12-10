@@ -1,0 +1,17 @@
+{
+  "initial_text": "AEGIS fixture: 0",
+  "steps": [
+    {
+      "selector": {
+        "label": "Increment"
+      },
+      "expect_text": "AEGIS fixture: 1"
+    },
+    {
+      "selector": {
+        "label": "Increment"
+      },
+      "expect_text": "AEGIS fixture: 2"
+    }
+  ]
+}

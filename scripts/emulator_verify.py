@@ -77,3 +77,13 @@ bridge.device(serial,["uninstall",pkg],timeout=60)
 repaired=verify_candidate(store,bridge,logic,serial,apk,True)
 Path("build/android-evidence/repair-verification.json").write_text(json.dumps(repaired,indent=2))
 assert repaired["outcome"]=="verified_for_contract",repaired
+
+# Authored multi-step flow: assert both intermediate and final states.
+from aegis.flows import load_flow
+bridge.device(serial,["uninstall",pkg],timeout=60)
+flow=load_flow("fixtures/android/increment-flow.json")
+flow_run=execute(RunSpec(serial,pkg,apk,2,42,True,None,True,flow=flow),store,bridge)
+flow_result=store.report(flow_run)
+Path("build/android-evidence/authored-flow.json").write_text(json.dumps(flow_result,indent=2))
+assert flow_result["run"]["state"]=="observed",flow_result
+assert [e["payload"]["outcome"] for e in flow_result["events"] if e["kind"]=="verdict"]==["pass","pass","pass"]
