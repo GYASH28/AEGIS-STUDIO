@@ -4,8 +4,8 @@ import os
 import sys
 import threading
 from pathlib import Path
-from PySide6.QtCore import Qt, QThread, Signal, Slot, QTimer, QSize, QPointF, QRectF
-from PySide6.QtGui import QPixmap, QFont, QPainter, QColor, QLinearGradient, QPen, QPainterPath, QBrush, QShortcut, QKeySequence, QIcon
+from PySide6.QtCore import Qt, QThread, Signal, Slot, QTimer, QSize, QPointF, QRectF, QUrl
+from PySide6.QtGui import QPixmap, QFont, QPainter, QColor, QLinearGradient, QPen, QPainterPath, QBrush, QShortcut, QKeySequence, QIcon, QDesktopServices
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QStackedWidget, QFrame, QComboBox, QLineEdit, QSpinBox, QCheckBox,
     QFileDialog, QListWidget, QListWidgetItem, QPlainTextEdit, QSplitter, QMessageBox,
@@ -14,6 +14,8 @@ from .adb import Bridge, inspect_apk, doctor
 from .engine import RunSpec, execute
 from .store import Store
 from .bundle import export_bundle
+from .investigation import reproduction_plan, inspect_git
+from .visual import compare_png
 
 STYLE = """
 QWidget { background: #0c1020; color: #e8eafa; font-family: 'Segoe UI'; font-size: 13px; }
@@ -200,16 +202,23 @@ class Studio(QMainWindow):
         self.setStyleSheet(STYLE)
         outer=QWidget();self.setCentralWidget(outer)
         layout=QHBoxLayout(outer);layout.setContentsMargins(0,0,0,0);layout.setSpacing(0)
-        rail=QFrame();rail.setObjectName("rail");rail.setFixedWidth(204)
+        rail=QFrame();rail.setObjectName("rail");rail.setFixedWidth(230)
         r=QVBoxLayout(rail);r.setContentsMargins(13,18,13,15);r.setSpacing(5)
         brand=label("◈  AEGIS Studio","section");r.addWidget(brand);r.addWidget(label("Android quality intelligence","muted"));r.addSpacing(19)
         self.nav={};self.stack=QStackedWidget()
-        for index,name in enumerate(["Launchpad","Run Builder","Live Laboratory","Evidence Theater","Application Universe","Contract Studio","Defect Inbox","Device Lab","Release Cockpit"]):
-            if index in (0,3,7):
-                r.addSpacing(7);r.addWidget(label({0:"WORKSPACE",3:"INVESTIGATE",7:"VERIFY"}[index],"eyebrow"))
+        nav_scroll=QScrollArea();nav_scroll.setWidgetResizable(True)
+        nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        nav_content=QWidget();nl=QVBoxLayout(nav_content);nl.setContentsMargins(0,0,0,0);nl.setSpacing(3)
+        names=["Launchpad","Run Builder","Live Laboratory","Evidence Theater","Application Universe",
+               "Visual Atelier","Motion Microscope","Contract Studio","Defect Inbox","Reproduction Studio",
+               "Repair Review","Device Lab","Release Cockpit","Rulebook","Settings"]
+        groups={0:"WORKSPACE",3:"INVESTIGATE",10:"VERIFY",13:"LIBRARY"}
+        for index,name in enumerate(names):
+            if index in groups:nl.addSpacing(5);nl.addWidget(label(groups[index],"eyebrow"))
             b=button(name,lambda _,n=name:self.go(n));b.setObjectName("nav");b.setCheckable(True)
-            b.setIcon(nav_icon(index));b.setIconSize(QSize(19,19));self.nav[name]=b;r.addWidget(b)
-        r.addStretch()
+            b.setStyleSheet("padding:7px 9px");b.setIcon(nav_icon(index));b.setIconSize(QSize(17,17))
+            self.nav[name]=b;nl.addWidget(b)
+        nl.addStretch();nav_scroll.setWidget(nav_content);r.addWidget(nav_scroll,1)
         r.addWidget(label("ENGINE  /  LOCAL","eyebrow"))
         self.engine_state=label("No active campaign","muted");r.addWidget(self.engine_state)
         r.addWidget(label("v0.1  •  experimental","muted"))
@@ -221,6 +230,7 @@ class Studio(QMainWindow):
         self.pages={}
         self.build_home();self.build_builder();self.build_live();self.build_evidence()
         self.build_graph();self.build_contracts();self.build_defects();self.build_devices();self.build_release()
+        self.build_visual();self.build_motion();self.build_reproduction();self.build_repair();self.build_rules();self.build_settings()
         self.go("Launchpad");self.refresh()
         shortcut=QShortcut(QKeySequence("Ctrl+K"),self);shortcut.activated.connect(self.command_palette);self.command_shortcut=shortcut
 
@@ -249,7 +259,8 @@ class Studio(QMainWindow):
         for n,b in self.nav.items():b.setChecked(n==name)
         if name=="Evidence Theater" or name=="Application Universe":self.load_selected()
         if name=="Release Cockpit":self.update_release()
-        if name in ("Contract Studio","Defect Inbox"):self.load_selected()
+        if name in ("Contract Studio","Defect Inbox","Visual Atelier","Motion Microscope","Reproduction Studio"):self.load_selected()
+        if name=="Rulebook":self.refresh_rules()
 
     def build_home(self):
         l=self.page("Launchpad","Your local Android quality command center")
@@ -361,6 +372,138 @@ class Studio(QMainWindow):
         self.go("Evidence Theater")
         self.timeline.setCurrentRow(row)
 
+    def build_visual(self):
+        l=self.page("Visual Atelier","Compare two real observations from the selected run")
+        p,pl=panel("Observed pixels / comparison")
+        row=QHBoxLayout();self.visual_a=QComboBox();self.visual_b=QComboBox()
+        row.addWidget(label("Baseline"));row.addWidget(self.visual_a,1);row.addWidget(label("Compare"));row.addWidget(self.visual_b,1)
+        row.addWidget(button("Compare captures",self.compare_visual,True));pl.addLayout(row)
+        shots=QHBoxLayout()
+        self.visual_left=label("No baseline capture","muted");self.visual_right=label("No comparison capture","muted")
+        for name,shot in (("BASELINE",self.visual_left),("COMPARISON",self.visual_right)):
+            box,bl=panel(name);shot.setAlignment(Qt.AlignmentFlag.AlignCenter);shot.setMinimumHeight(180);bl.addWidget(shot,1);shots.addWidget(box,1)
+        pl.addLayout(shots,1)
+        self.diff_status=label("Pixel differences alone do not establish a defect.","muted");pl.addWidget(self.diff_status)
+        l.addWidget(p,1)
+
+    def compare_visual(self):
+        a=self.visual_a.currentData();b=self.visual_b.currentData()
+        if not a or not b:return
+        self.show_image(self.visual_left,a);self.show_image(self.visual_right,b)
+        def done(result):
+            self.diff_status.setText(f'{result["changed"]:,} of {result["pixels"]:,} pixels changed ({result["percentage"]:.4f}%). Same-size exact comparison; not a design verdict.')
+        self.task(lambda cancel,emit:compare_png(self.store.get(a),self.store.get(b)),done)
+
+    def build_motion(self):
+        l=self.page("Motion Microscope","Actual optional HWUI frame history and memory measurements")
+        p,pl=panel("Frame timing / observed history")
+        self.frame_summary=label("No recorded measurements","section");pl.addWidget(self.frame_summary)
+        self.frame_scene=QGraphicsScene();self.frame_view=QGraphicsView(self.frame_scene);self.frame_view.setMinimumHeight(180);pl.addWidget(self.frame_view,1)
+        self.memory_summary=label("Memory PSS: unavailable","muted");pl.addWidget(self.memory_summary)
+        pl.addWidget(label("Frame history is not presentation FPS; history can include earlier activity. Emulator data cannot certify physical performance.","muted"));l.addWidget(p,1)
+        self.frame_list=QPlainTextEdit();self.frame_list.setReadOnly(True);self.frame_list.setMaximumHeight(190);l.addWidget(self.frame_list)
+
+    def build_reproduction(self):
+        l=self.page("Reproduction Studio","Inspect and export the observed action sequence")
+        p,pl=panel("Manual replay plan")
+        self.reproduction_text=QPlainTextEdit();self.reproduction_text.setReadOnly(True);pl.addWidget(self.reproduction_text,1)
+        pl.addWidget(label("No automatic replay: reset the fixture, verify APK identity and match the target state before each action.","muted"))
+        pl.addWidget(button("Export reproduction plan",self.export_reproduction,True));l.addWidget(p,1)
+
+    def export_reproduction(self):
+        if not self.selected_run:return
+        path,_=QFileDialog.getSaveFileName(self,"Export manual reproduction plan","aegis-reproduction.json","JSON (*.json)")
+        if path:
+            try:
+                with Path(path).open("x",encoding="utf-8") as out:json.dump(reproduction_plan(self.store.report(self.selected_run)),out,indent=2)
+            except (OSError,ValueError) as exc:QMessageBox.warning(self,"Export failed",str(exc))
+
+    def build_repair(self):
+        l=self.page("Repair Review","Read-only review of a trusted local Git working tree")
+        p,pl=panel("Source change inspection")
+        self.repair_path=label("No repository selected","muted");pl.addWidget(self.repair_path)
+        pl.addWidget(button("Choose local Git repository",self.choose_repo,True))
+        self.repair_text=QPlainTextEdit();self.repair_text.setReadOnly(True);pl.addWidget(self.repair_text,1)
+        pl.addWidget(label("AEGIS does not apply a patch, execute project code, or claim a repair is verified.","muted"));l.addWidget(p,1)
+
+    def choose_repo(self):
+        path=QFileDialog.getExistingDirectory(self,"Choose your trusted local repository")
+        if not path:return
+        self.repair_path.setText(path)
+        def done(result):
+            self.repair_text.setPlainText("STATUS\n"+result["status"]+"\nUNSTAGED DIFF\n"+result["unstaged"]+"\nSTAGED DIFF\n"+result["staged"])
+        self.task(lambda cancel,emit:inspect_git(path),done)
+
+    def build_rules(self):
+        l=self.page("Rulebook","Persistent, human-reviewed local testing guidance")
+        split=QSplitter(Qt.Orientation.Horizontal)
+        p,pl=panel("Rule library");self.rule_list=QListWidget();self.rule_list.currentItemChanged.connect(self.show_rule);pl.addWidget(self.rule_list,1)
+        pl.addWidget(button("Mark selected draft reviewed",self.review_rule));split.addWidget(p)
+        p,pl=panel("Author rule")
+        self.rule_title=QLineEdit();self.rule_title.setMaxLength(100);self.rule_title.setPlaceholderText("Rule title");pl.addWidget(self.rule_title)
+        self.rule_body=QPlainTextEdit();self.rule_body.setPlaceholderText("Describe the requirement, evidence and exceptions");pl.addWidget(self.rule_body,1)
+        pl.addWidget(button("Save new draft",self.save_rule,True));pl.addWidget(label("Reviewed rules are guidance, not automatically enforced release policies.","muted"));split.addWidget(p);split.setSizes([410,580]);l.addWidget(split,1)
+
+    def refresh_rules(self):
+        self.rule_list.clear()
+        for rule in self.store.rules():
+            item=QListWidgetItem(rule["status"].upper()+" / "+rule["title"])
+            item.setData(Qt.ItemDataRole.UserRole,rule);self.rule_list.addItem(item)
+
+    def show_rule(self,item,previous):
+        if item:
+            rule=item.data(Qt.ItemDataRole.UserRole)
+            self.rule_title.setText(rule["title"]);self.rule_body.setPlainText(rule["body"])
+
+    def save_rule(self):
+        try:self.store.save_rule(self.rule_title.text(),self.rule_body.toPlainText());self.refresh_rules()
+        except ValueError as exc:QMessageBox.warning(self,"Invalid rule",str(exc))
+
+    def review_rule(self):
+        item=self.rule_list.currentItem()
+        if not item:return
+        rule=item.data(Qt.ItemDataRole.UserRole)
+        if QMessageBox.question(self,"Review rule","Mark this saved draft reviewed? This does not enable an automated gate.")!=QMessageBox.StandardButton.Yes:return
+        try:self.store.review_rule(rule["id"]);self.refresh_rules()
+        except ValueError as exc:QMessageBox.warning(self,"Review unavailable",str(exc))
+
+    def build_settings(self):
+        l=self.page("Settings","Local storage and toolchain visibility")
+        p,pl=panel("Workspace data");pl.addWidget(label(str(self.store.root),"section"))
+        pl.addWidget(label("Screenshots, raw diagnostics and rulebook entries are stored locally. Review evidence before sharing it.","muted"))
+        pl.addWidget(button("Open workspace folder",lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.store.root))),True))
+        pl.addWidget(label("This version does not use cloud synchronization or an AI service.","muted"));l.addWidget(p)
+        p,pl=panel("Environment");pl.addWidget(label("\n".join(name+" / "+(path or "Not found") for name,path in doctor().items()),"muted"))
+        pl.addWidget(button("Open Device Lab",lambda:self.go("Device Lab")));l.addWidget(p);l.addStretch()
+
+    def update_investigation_views(self):
+        captures=[e["payload"] for e in self.observations if e["kind"]=="observation"]
+        self.visual_a.clear();self.visual_b.clear()
+        self.visual_left.clear();self.visual_left.setText("No baseline capture");self.visual_right.clear();self.visual_right.setText("No comparison capture")
+        self.diff_status.setText("Pixel differences alone do not establish a defect.")
+        for cap in captures:
+            for control in (self.visual_a,self.visual_b):control.addItem("Step "+str(cap["step"]),cap["screenshot"])
+        if captures:
+            self.visual_b.setCurrentIndex(len(captures)-1)
+            self.show_image(self.visual_left,captures[0]["screenshot"]);self.show_image(self.visual_right,captures[-1]["screenshot"])
+        measures={e["payload"]["kind"]:e["payload"] for e in self.observations if e["kind"]=="measurement"}
+        frame=measures.get("frame_stats",{});memory=measures.get("memory",{})
+        frames=frame.get("frames",[])
+        self.frame_summary.setText(f'{frame.get("sampled_count",0)} eligible sampled frames / p50 {frame.get("p50_ms")} ms / p95 {frame.get("p95_ms")} ms' if frames else "Frame data unavailable")
+        self.memory_summary.setText("Memory PSS: "+str(memory.get("pss_kib"))+" KiB" if memory.get("pss_kib") is not None else "Memory PSS: unavailable")
+        self.frame_list.setPlainText(json.dumps({k:v for k,v in frame.items() if k!="frames"},indent=2))
+        self.frame_scene.clear()
+        if frames:
+            subset=frames[-80:];maximum=max(16.67,max(x["ms"] for x in subset))
+            for i,x in enumerate(subset):
+                h=160*x["ms"]/maximum;col="#f19a95" if x["deadline_missed"] is True else "#83b6be" if x["deadline_missed"] is False else "#8d80ba"
+                self.frame_scene.addRect(8+i*8,185-h,6,h,QPen(Qt.PenStyle.NoPen),QBrush(QColor(col)))
+            self.frame_scene.setSceneRect(0,0,max(220,len(subset)*8+16),205)
+        else:
+            t=self.frame_scene.addText("Run with diagnostics enabled to collect frame history.");t.setDefaultTextColor(QColor("#a4abc5"));self.frame_scene.setSceneRect(0,0,540,205)
+        if self.selected_run and self.observations:self.reproduction_text.setPlainText(json.dumps(reproduction_plan(self.store.report(self.selected_run)),indent=2))
+        else:self.reproduction_text.setPlainText("No run selected.")
+
     def build_devices(self):
         l=self.page("Device Lab","Real ADB inventory, authorization and availability")
         p,pl=panel("Connected devices")
@@ -462,6 +605,7 @@ class Studio(QMainWindow):
             if i>=0:self.run_select.setCurrentIndex(i)
         self.run_select.blockSignals(False)
         self.selected_run=self.run_select.currentData()
+        if self.history.count():self.history.setCurrentRow(0)
         self.update_release()
 
     def open_history(self,*args):
@@ -478,14 +622,19 @@ class Studio(QMainWindow):
         self.timeline.clear();self.graph.clear();self.evidence_path.clear();self.inspector.clear();self.shot.clear();self.graph_canvas.set_states([])
         self.shot.setText("Select an observation")
         self.observations=[];self.contracts.clear();self.findings.clear()
+        self.update_investigation_views()
         if not self.selected_run:
             self.graph_note.setText("No observations yet.");return
         self.observations=self.store.events(self.selected_run)
+        self.update_investigation_views()
         states=[]
         for index,e in enumerate(self.observations):
             self.timeline.addItem(f'{e["seq"]:03d}  {e["kind"]}')
             if e["kind"]=="verdict":
                 self.contracts.addItem(e["payload"]["outcome"].upper()+"  •  "+e["payload"]["expected"]+"  /  "+e["payload"]["reason"])
+            if e["kind"]=="heuristic":
+                for hint in e["payload"].get("hints",[]):
+                    item=QListWidgetItem("SCREENING  •  "+hint["detail"]);item.setData(Qt.ItemDataRole.UserRole,index);self.findings.addItem(item)
             if e["kind"]=="finding":
                 item=QListWidgetItem(e["payload"]["severity"].upper()+"  •  "+e["payload"]["detail"])
                 item.setData(Qt.ItemDataRole.UserRole,index);self.findings.addItem(item)

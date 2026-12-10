@@ -38,6 +38,10 @@ class Store:
                 run_id TEXT NOT NULL REFERENCES runs(id), seq INTEGER NOT NULL,
                 timestamp REAL NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL,
                 PRIMARY KEY(run_id,seq));
+            CREATE TABLE IF NOT EXISTS rules(
+                id TEXT NOT NULL, revision INTEGER NOT NULL, title TEXT NOT NULL,
+                body TEXT NOT NULL, status TEXT NOT NULL, created REAL NOT NULL,
+                PRIMARY KEY(id,revision));
             """)
 
     @contextmanager
@@ -131,3 +135,25 @@ class Store:
             integrity=False
         return {"schema":1,"run":item,"events":events,"evidence_integrity":integrity,
                 "release_gate":"not_certified","reason":"Exploration is not comprehensive release verification"}
+
+    def save_rule(self,title,body):
+        if not 1<=len(title.strip())<=100 or not 1<=len(body.strip())<=5000:
+            raise ValueError("Rule title and body are required (100 / 5000 characters maximum)")
+        rid=uuid.uuid4().hex
+        with self.db() as c:
+            c.execute("INSERT INTO rules VALUES(?,?,?,?,?,?)",(rid,1,title.strip(),body.strip(),"draft",time.time()))
+        return rid
+
+    def rules(self):
+        with self.db() as c:
+            return [dict(row) for row in c.execute("""SELECT r.* FROM rules r
+                WHERE r.revision=(SELECT MAX(v.revision) FROM rules v WHERE v.id=r.id)
+                ORDER BY created DESC""")]
+
+    def review_rule(self,rid):
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row=c.execute("SELECT * FROM rules WHERE id=? ORDER BY revision DESC LIMIT 1",(rid,)).fetchone()
+            if not row or row["status"]!="draft":
+                raise ValueError("No draft rule to review")
+            c.execute("INSERT INTO rules VALUES(?,?,?,?,?,?)",(rid,row["revision"]+1,row["title"],row["body"],"reviewed",time.time()))

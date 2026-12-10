@@ -25,10 +25,12 @@ An interrupted process leaves a locked active run. Only once you have independen
 
 `python -m unittest discover -s tests -v` exercises core contracts with a fake transport; desktop smoke checks require the desktop extra. CI builds unsigned standalone desktop directories, not signed installers. Install the Android SDK separately. No unknown APKs on personal devices. See [engineering constraints](docs/ENGINEERING.md).
 
-The nine workspaces are native and use real local data. Advanced visual/performance/security oracles, cloud/device-farm adapters, AI, automatic repairs and comparative benchmarking are not implemented yet. No invented readiness percentages. No guarantee of complete coverage.
+The native workspaces are native and use real local data. Advanced visual/performance/security oracles, cloud/device-farm adapters, AI, automatic repairs and comparative benchmarking are not implemented yet. No invented readiness percentages. No guarantee of complete coverage.
 
 Use `--expected-text "Ready"` to assert exact UI text at the final requested observation (not a business-logic guarantee). `aegis bundle RUN_ID evidence.zip` exports a hash-verifiable report plus evidence. Review private data before sharing. Windows setup, when built successfully, is available as an unsigned Actions artifact.
 
 Run `aegis doctor` to locate Android SDK executables. Ctrl+K opens native workspace search. Common Android Studio SDK installation paths are recognized automatically.
 
 Use `--diagnostics` to collect actual HWUI frame history, memory PSS and heuristic accessibility screening. Availability is reported per collector; emulator metrics cannot certify hardware performance.
+
+The alpha now exposes 15 native workspaces. Visual Atelier compares same-size real captured screenshots, Motion Microscope shows optional observed frame history, Reproduction Studio exports manual action plans, Repair Review inspects local Git changes without modifying them, and Rulebook stores local draft/reviewed guidance. Full autonomous replay, AI repair and release certification remain unavailable.

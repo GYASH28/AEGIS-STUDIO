@@ -37,3 +37,6 @@ The final requested observation supports an exact visible-text assertion; absenc
 
 ### Read-only diagnostics
 Optional Android dumpsys HWUI framestats and memory PSS collectors preserve raw output and distinguish unavailable data. Frame history may contain prior activity; it is not a controlled performance benchmark or presentation FPS. Accessibility screening uses observed XML labels and density-adjusted bounds, not actual accessibility focus behavior or guaranteed touch regions. These are heuristic findings, not release blockers. A 250 MiB capture budget and 20-minute soft observation-loop budget stop unbounded campaigns (individual ADB calls retain their own timeouts). Official reference: https://developer.android.com/tools/dumpsys and https://developer.android.com/guide/topics/ui/accessibility/apps.
+
+### Investigation workspaces
+The 15 native workspaces now include same-size exact screenshot comparison, collected HWUI frame history, manual reproduction plan export, read-only trusted local Git diff review, persistent draft/reviewed rule versions and local storage settings. Screenshot evidence is bracketed by matching hierarchies and target foreground checks; this reduces startup inconsistencies but is not atomic capture. Reproduction is manual, repair is read-only, rule reviews are not automated policy. No fake visual or performance findings.

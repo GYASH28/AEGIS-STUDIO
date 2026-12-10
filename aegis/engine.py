@@ -97,16 +97,28 @@ def execute(spec, store, bridge, cancel=None, notify=lambda _:None, inspector=in
                 check()
             if bridge.foreground(spec.serial)!=spec.package:
                 raise BridgeError("Target not confirmed in foreground; exploration stopped")
-            shot = bridge.screenshot(spec.serial)
-            hierarchy = bridge.hierarchy(spec.serial)
+            # Bracket the image with two hierarchy reads. This is a consistency
+            # check, not atomic synchronization of the renderer and UI tree.
+            for capture_attempt in range(3):
+                check()
+                before=bridge.hierarchy(spec.serial)
+                nodes_before=parse_nodes(before)
+                if not any(n.get("package")==spec.package for n in nodes_before):
+                    if cancel.wait(.6):check()
+                    continue
+                shot=bridge.screenshot(spec.serial)
+                hierarchy=bridge.hierarchy(spec.serial)
+                nodes=parse_nodes(hierarchy)
+                if nodes_before==nodes and bridge.foreground(spec.serial)==spec.package:
+                    break
+                if cancel.wait(.6):check()
+            else:
+                raise BridgeError("Target screenshot and hierarchy could not be consistency-checked")
             evidence_bytes+=len(shot)+len(hierarchy)
             if evidence_bytes>250*1024*1024 or len(shot)>32*1024*1024:raise BridgeError("Capture evidence budget exceeded")
-            nodes = parse_nodes(hierarchy)
-            if not any(n.get("package")==spec.package for n in nodes):
-                raise BridgeError("Target UI not observable")
             state = fingerprint(nodes,spec.package)
             last_observation={"step":i,"state":state,"screenshot":store.put(shot),
-                              "hierarchy":store.put(hierarchy),"nodes":len(nodes)}
+                              "hierarchy":store.put(hierarchy),"nodes":len(nodes),"capture_consistency":"matching_bracketing_hierarchies"}
             event("observation",last_observation)
             if spec.diagnostics:
                 hints=accessibility_hints(hierarchy,spec.package,density)
